@@ -1,0 +1,10 @@
+{
+  "name": "flip-happens",
+  "version": "0.6.0",
+  "private": true,
+  "description": "Flip Happens browser puzzle MVP",
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "test": "node scripts/build.cjs && node tests/core.cjs && node tests/audit.cjs && node tests/rules.cjs && node tests/feedback.cjs && node tests/skills.cjs && node tests/economy.cjs && node tests/continues.cjs"
+  }
+}

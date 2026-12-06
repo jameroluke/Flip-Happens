@@ -2,11 +2,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-html = html.replace('<link rel="stylesheet" href="src/styles.css">', () =>
+let html = fs.readFileSync(path.join(root, '..', 'index.html'), 'utf8');
+html = html.replace('<link rel="stylesheet" href="WebGame/src/styles.css">', () =>
   '<style>\n' + fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8') + '\n</style>');
 for (const name of ['engine', 'economy', 'app']) {
-  html = html.replace(`<script defer src="src/${name}.js"></script>`, () =>
+  html = html.replace(`<script defer src="WebGame/src/${name}.js"></script>`, () =>
     `<script id="${name}">\n` + fs.readFileSync(path.join(root, `src/${name}.js`), 'utf8') + '\n</script>');
 }
 // The editable source defers external scripts. Inline scripts need the DOM first.

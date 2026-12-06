@@ -1,12 +1,13 @@
 # Flip Happens browser MVP
 
-Open `index.html` directly in a modern browser. No installation or internet access
+Open the repository's root `index.html` directly in a modern browser. No installation or internet access
 is needed to play. This folder contains the browser prototype requested in the
 MVP brief; it can coexist with future Unity assets in the repository.
 
 ## Editable source
 
-- `index.html`: game screen and layout.
+- `../index.html`: game screen and GitHub Pages entry point.
+- `index.html`: redirects older game links to the root.
 - `src/styles.css`: arcade theme, tile animation and responsive layout.
 - `src/engine.js`: levels, paired transformations, straight-line matches, gravity,
   refills, objective accounting, move costs and win/lose conditions.

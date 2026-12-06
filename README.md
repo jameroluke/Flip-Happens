@@ -2,5 +2,6 @@
 
 The playable HTML/CSS/JavaScript prototype lives in [WebGame](WebGame/README.md).
 
-Open `WebGame/index.html` in a browser to play. The editable source, reproducible
-mechanics tests, and an offline single-file build are all in this repository.
+Open the repository's `index.html` in a browser to play. The game loads its
+styles and scripts from `WebGame/src`. To publish it with GitHub Pages, use
+**Deploy from a branch** and select **main / (root)**.

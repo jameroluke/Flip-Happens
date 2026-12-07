@@ -1,9 +1,24 @@
 (()=>{'use strict';
-const $=id=>document.getElementById(id),STORE='flip-happens-v1',LEGACY_STORE='wedding-escape-v1';let save={unlocked:0,stars:[],sound:true,music:false,current:null,economy:null};
-try{const s=JSON.parse(localStorage.getItem(STORE)||localStorage.getItem(LEGACY_STORE));if(s&&typeof s==='object'){save.unlocked=Math.max(0,Math.min(7,Math.floor(Number(s.unlocked)||0)));save.stars=Array.isArray(s.stars)?s.stars.slice(0,8).map(n=>Math.max(0,Math.min(3,Number(n)||0))):[];save.sound=s.sound!==false;save.music=s.music===true;save.current=s.current;save.economy=s.economy;}}catch{}
+const $=id=>document.getElementById(id),STORE='flip-happens-v1',LEGACY_STORE='wedding-escape-v1';
+const save={unlocked:0,stars:[],sound:true,music:false,current:null,economy:null,arcade:null,arcadeTheme:''};
+try {
+ const stored=JSON.parse(localStorage.getItem(STORE)||localStorage.getItem(LEGACY_STORE));
+ if (stored&&typeof stored==='object') {
+  save.unlocked=Math.max(0,Math.min(Engine.levels.length-1,Math.floor(Number(stored.unlocked)||0)));
+  save.stars=Array.isArray(stored.stars)?stored.stars.slice(0,Engine.levels.length).map(star=>Math.max(0,Math.min(3,Math.trunc(Number(star)||0)))):[];
+  save.sound=stored.sound!==false;
+  save.music=stored.music===true;
+  save.current=stored.current;
+  save.economy=stored.economy;
+  save.arcade=stored.arcade;
+  save.arcadeTheme=stored.arcadeTheme;
+ }
+} catch {}
+save.arcade={completed:Progression.getProgress(save.stars,save.arcade).completed};
 const wallet=new Economy.Wallet(save.economy||{});
 let game=new Engine.Game(),epoch=0,paused=true,selection=[],pointer=null,modalKind='',lastFocus=null,hintTimer,settingsReturn='menu',armedSkill=null;let audio,musicTimer,noteIndex=0;
 let gameStarted=false,shopReturn='menu',adReturn='shop',receiptReturn='shop',receiptText='',adTimer=null;
+let arcadeReturn='menu', winRating=null;
 const svg=(name,body)=>`<svg class="piece" data-art="${name}" viewBox="0 0 50 50" aria-hidden="true">${body}</svg>`;
 // Two tile families. Each transformation pair shares identical geometry.
 const square=(base,shadow,shine)=>svg('square',`<rect x="6" y="9" width="38" height="37" rx="10" fill="${shadow}"/><rect x="6" y="4" width="38" height="37" rx="10" fill="${base}"/><rect x="11" y="9" width="28" height="27" rx="6" fill="none" stroke="${shine}" stroke-width="2" opacity=".65"/><path d="M14 12h13" stroke="${shine}" stroke-width="3" stroke-linecap="round"/>`);
@@ -21,7 +36,7 @@ const skillIcons={
 };
 $('pairs').innerHTML=icons[0]+'<span>↔</span>'+icons[1]+'<span style="width:9px"></span>'+icons[2]+'<span>↔</span>'+icons[3];
 function renderWallet() {$('walletBalance').textContent=wallet.coins.toLocaleString();$('shopTop').setAttribute('aria-label',`Shop, ${wallet.coins} demo coins`);}
-function persist(){save.economy=wallet.snapshot();renderWallet();try{localStorage.setItem(STORE,JSON.stringify(save));}catch{}}
+function persist(){save.economy=wallet.snapshot();renderWallet();renderArcadeStatus();try{localStorage.setItem(STORE,JSON.stringify(save));}catch{}}
 function snapshot(){if(['ready','lost'].includes(game.state)){save.current={level:game.level,board:game.board.slice(),moves:game.moves,collected:game.collected.slice(),score:game.score,skills:{...game.skills},moveAdUsed:game.moveAdUsed,state:game.state};persist();}}
 function initAudio(){try{audio??=new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();}catch{}}
 function tone(freq,duration=.12,vol=.07,type='sine'){if(!audio)return;const o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,audio.currentTime);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+duration);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+duration);}
@@ -73,6 +88,93 @@ function armSkill(kind) {
  if(rect.top<0||rect.bottom>innerHeight)$('board').scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 function status(text){$('status').innerHTML=text;}
+function arcadeProgress() {
+ return Progression.getProgress(save.stars,save.arcade);
+}
+function renderArcadeStatus() {
+ const progress=arcadeProgress();
+ $('arcadeStars').textContent=progress.availableStars;
+ $('arcadeTop').setAttribute('aria-label',`Arcade, ${progress.availableStars} ${progress.availableStars===1?'star':'stars'} available`);
+ const featured=progress.rooms.find(room=>room.id===save.arcadeTheme&&room.status==='restored');
+ document.body.dataset.arcadeTheme=featured?.id||'';
+}
+function showArcade() {
+ if (modalKind!=='arcade') arcadeReturn=modalKind||'game';
+ openModal('arcade');
+}
+function arcadeArtwork(room,compact=false) {
+ const built=room.upgrades.filter(upgrade=>upgrade.status==='restored').length;
+ return `<div class="arcade-art${compact?' compact':''}" data-room="${room.id}" data-built="${built}" aria-hidden="true">
+  <div class="arcade-art-trim"></div><div class="arcade-art-glow"></div>
+  <div class="arcade-cabinet side"></div>
+  <div class="arcade-cabinet center"><i></i><b></b></div>
+  <div class="arcade-cabinet side"></div><div class="arcade-art-floor"></div>
+ </div>`;
+}
+function arcadeMarkup() {
+ const progress=arcadeProgress();
+ const next=progress.next;
+ const current=next?progress.rooms[next.roomIndex]:progress.rooms.at(-1);
+ const missing=next?next.cost-progress.availableStars:0;
+ const instructions=next
+  ? 'Spend stars earned from puzzles to restore the arcade. Improve your best rating on a level to earn more stars.'
+  : 'Every room is restored. Choose any completed room to change your game board’s frame.';
+ const roomCards=progress.rooms.map(room=>{
+  const restored=room.status==='restored';
+  const active=room.status==='current';
+  const selected=save.arcadeTheme===room.id;
+  const label=restored?'Restored':active?'In progress':'Locked';
+  return `<article class="arcade-room ${room.status}" data-room="${room.id}">
+   ${arcadeArtwork(room,true)}
+   <div class="arcade-room-copy"><span class="arcade-room-status">${label}</span><h3>${room.title}</h3>
+   <span>${restored?`${room.reward} demo coins earned`:`${room.reward} demo coins on completion`}</span>
+   ${restored?`<button type="button" class="arcade-frame" data-arcade-frame="${room.id}" aria-label="Use ${room.title} frame" aria-pressed="${selected}">${selected?'Frame in use':'Use frame'}</button>`:''}
+   </div></article>`;
+ }).join('');
+ const upgradeRows=next?current.upgrades.map(upgrade=>`<li class="arcade-upgrade ${upgrade.status}"><span class="upgrade-state" aria-hidden="true">${upgrade.status==='restored'?'✓':upgrade.status==='next'?'›':'·'}</span><span>${upgrade.title}${upgrade.status==='restored'?'<small>Restored</small>':''}</span><b>${upgrade.cost} ★</b></li>`).join(''):'';
+ const action=next?`<button type="button" class="primary" data-restore="${progress.completed}" ${next.affordable?'':'disabled'}>${next.affordable?`Restore for ${next.cost} ★`:`Earn ${missing} more ${missing===1?'star':'stars'}`}</button>`:'';
+ return `<button type="button" class="close" id="close" aria-label="Close arcade">×</button>
+  <div class="arcade-heading"><h2>Restore the arcade</h2><div class="arcade-bank"><span aria-hidden="true">★</span><strong>${progress.availableStars}</strong><small>available stars</small></div></div>
+  <p class="arcade-intro">${instructions}</p>
+  <div class="arcade-progress"><span>${progress.completed} of ${progress.totalUpgrades} upgrades restored</span><progress max="${progress.totalUpgrades}" value="${progress.completed}" aria-label="Arcade restoration progress"></progress></div>
+  <div class="arcade-feature" data-room="${current.id}">${arcadeArtwork(current)}<div class="arcade-feature-copy">
+   <h3>${next?current.title:'Arcade restored'}</h3>
+   ${next?`<span class="arcade-reward">Finish this room to earn ${current.reward} demo coins and unlock its frame.</span><ul class="arcade-upgrades">${upgradeRows}</ul>${action}`:'<span class="arcade-reward">All four rooms and board frames are unlocked.</span>'}
+  </div></div>
+  <p class="arcade-notice" id="arcadeNotice" role="status"></p>
+  <div class="arcade-rooms" aria-label="Arcade rooms">${roomCards}</div>
+  <div class="arcade-actions">${btn('Level select','arcadeLevels')}${btn('Back','arcadeBack')}</div>`;
+}
+function restoreArcade(expectedCompleted) {
+ if (modalKind!=='arcade') return;
+ const previous=arcadeProgress();
+ const result=Progression.restoreNext(save.stars,save.arcade,expectedCompleted);
+ if (!result) return;
+ if (result.coins&&!wallet.credit(result.coins)) {
+  $('arcadeNotice').textContent='The reward could not be added to your coin balance. No stars were spent.';
+  return;
+ }
+ const room=previous.rooms[previous.next.roomIndex];
+ save.arcade=result.snapshot;
+ persist();
+ const message=result.coins?`${room.title} restored. +${result.coins} demo coins and a new board frame.`:`${previous.next.title} restored.`;
+ sfx('clear');
+ openModal('arcade');
+ $('arcadeNotice').textContent=message;
+ const nextButton=$('modal').querySelector('[data-restore]:not(:disabled)');
+ (nextButton||$('arcadeLevels')).focus({preventScroll:true});
+}
+function selectArcadeFrame(id) {
+ if (modalKind!=='arcade'||!arcadeProgress().rooms.some(room=>room.id===id&&room.status==='restored')) return;
+ save.arcadeTheme=save.arcadeTheme===id?'':id;
+ persist();
+ for (const button of $('modal').querySelectorAll('[data-arcade-frame]')) {
+  const active=button.dataset.arcadeFrame===save.arcadeTheme;
+  button.setAttribute('aria-pressed',String(active));
+  button.textContent=active?'Frame in use':'Use frame';
+ }
+ $('arcadeNotice').textContent=save.arcadeTheme?'Board frame equipped.':'Default board frame restored.';
+}
 function canAddLevelMoves() {return gameStarted&&['ready','lost'].includes(game.state);}
 function canWatchMoveAd() {return canAddLevelMoves()&&!game.moveAdUsed;}
 function grantLevelMoves(amount,fromAd=false) {
@@ -237,10 +339,15 @@ function finishTurn(total,earned,usedSkill=false) {
  renderHUD();
  if (result === 'won') {
   status('<b>Targets cleared!</b> - Level complete');
-  save.stars[game.level] = Math.max(save.stars[game.level]||0, game.moves>=game.config.moves*.45?3:game.moves>=game.config.moves*.2?2:1);
-  save.unlocked = Math.min(7, Math.max(save.unlocked, game.level+1));
+  const rating=game.moves>=game.config.moves*.45?3:game.moves>=game.config.moves*.2?2:1;
+  const previousBest=save.stars[game.level]||0;
+  const previousUnlock=save.unlocked;
+  save.stars[game.level]=Math.max(previousBest,rating);
+  save.unlocked=Math.min(Engine.levels.length-1,Math.max(previousUnlock,game.level+1));
+  winRating={rating,gained:save.stars[game.level]-previousBest,unlocked:save.unlocked>previousUnlock};
   save.current = null;
   persist();
+  renderHUD();
   sfx('win');
   openModal('win');
  } else if (result === 'lost') {
@@ -279,7 +386,7 @@ async function useSkill(kind,index) {
 function start(level,resume=false) {
  epoch++;stopAdTimer();if(wallet.pending)wallet.cancel(wallet.pending.id);
  disarmSkill();$('blastEffect').className='blast-effect';cancel();clearHints();
- game=new Engine.Game(level);gameStarted=true;
+ game=new Engine.Game(level);gameStarted=true;winRating=null;
  const s=save.current;
  if(resume&&s&&s.level===level&&s.board?.length===49&&s.board.every(t=>Number.isInteger(t)&&t>=0&&t<4)&&Number.isInteger(s.moves)&&s.moves>=0&&s.moves<=99999&&Array.isArray(s.collected)&&s.collected.length===4&&s.collected.every(n=>Number.isInteger(n)&&n>=0)&&!Engine.groups(s.board,7).length) {
   game.board=s.board.slice();game.moves=s.moves;game.collected=s.collected.slice();game.score=Number(s.score)||0;
@@ -296,6 +403,11 @@ function resumeGame() {
  paused=false;$('overlay').hidden=true;modalKind='';syncMusic();renderSkills();lastFocus?.focus();
 }
 function closeModal() {
+ if (modalKind==='arcade') {
+  if (arcadeReturn==='game') resumeGame();
+  else openModal(arcadeReturn);
+  return;
+ }
  if(modalKind==='purchase'){openModal('shop');return;}
  if(modalKind==='ad'){openModal(adReturn);return;}
  if(modalKind==='receipt'){if(receiptReturn==='game')resumeGame();else openModal('shop');return;}
@@ -313,17 +425,46 @@ function continueChoices() {
  return `<div class="continue-options"><button class="primary" id="watchContinue" ${!canWatchMoveAd()?'disabled':''}>${game.moveAdUsed?'Ad continue used':'▶ Watch demo ad · +5 moves'}</button><button class="secondary" id="buyContinue" ${wallet.coins<75?'disabled':''}>+5 moves · 75 demo coins</button><button class="text-btn" id="shop">Shop & rewards</button></div>`;
 }
 const btn=(label,id,primary=false)=>`<button class="${primary?'primary':'secondary'}" id="${id}">${label}</button>`;
-function openModal(kind){if(kind!=='ad')stopAdTimer();if(!['ad','purchase'].includes(kind)&&wallet.pending)wallet.cancel(wallet.pending.id);disarmSkill();cancel();clearHints();if(['settings','help'].includes(kind)&&kind!==modalKind)settingsReturn=modalKind||'game';if($('overlay').hidden)lastFocus=document.activeElement;paused=true;modalKind=kind;syncMusic();const m=$('modal');m.classList.toggle('shop-modal',kind==='shop');m.setAttribute('aria-label',({shop:'Demo shop',purchase:'Simulated purchase',ad:'Simulated rewarded ad',receipt:'Demo reward'})[kind]||'Game menu');let html='';const close='<button class="close" id="close" aria-label="Close">×</button>';
-if(kind==='menu'){html='<span class="crest">↻</span><div class="eyebrow" style="margin-top:20px">Flip. Match. Repeat.</div><h2>Flip<br><i>Happens.</i></h2><p>A little strategy. A little chaos.<br>One flip can change everything.</p>'+btn(save.current?'Continue playing':'Start flipping','play',true)+btn('Choose a level','choose')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="help">How to play</button><button id="settings">Settings</button></div>';}
-if(kind==='levels'){html='<div class="eyebrow">Level select</div><h2>Pick your next flip.</h2><p>Eight levels. Four tile types. Endless possibilities.</p><div class="level-grid">'+Engine.levels.map((l,i)=>`<button class="level-button ${i===save.unlocked?'current':''}" data-level="${i}" ${i>save.unlocked?'disabled':''} aria-label="Level ${i+1}, ${l.name}${i>save.unlocked?', locked':''}">${i>save.unlocked?'▣':i+1}<small>${save.stars[i]?'★'.repeat(save.stars[i]):i>save.unlocked?'Locked':'Play'}</small></button>`).join('')+'</div>'+btn('Main menu','menu');}
-if(kind==='pause'){html='<span class="crest">II</span><div class="eyebrow" style="margin-top:20px">Time out</div><h2>Hold that flip.</h2><p>Your next big move can wait.</p>'+btn('Back to the game','resume',true)+btn('Restart level','retry')+btn('Choose a level','choose')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="settings">Settings</button><button id="menu">Main menu</button></div>';}
+function resultGoals() {
+ return `<div class="result-goals">${Object.entries(game.config.goals).map(([type,target])=>`<span>${icons[type]}${Math.min(target,game.collected[type])}/${target}</span>`).join('')}</div>`;
+}
+function winMarkup() {
+ const finalLevel=game.level===Engine.levels.length-1;
+ const {rating,gained,unlocked}=winRating;
+ const progress=arcadeProgress();
+ const arcadeReady=progress.next?.affordable;
+ const starMessage=gained
+  ? `+${gained} ${gained===1?'arcade star':'arcade stars'} earned`
+  : 'Best rating kept. Beat it to earn more arcade stars.';
+ const arcadeLabel=arcadeReady?'Restore the next upgrade':'Open the arcade';
+ return `<span class="crest">✦</span><div class="eyebrow">Level ${game.level+1} · ${game.config.name}</div>
+  <h2>${finalLevel?'You made it happen!':'Flip, yeah!'}</h2>
+  <p>${unlocked?'Next level unlocked.':'Level complete.'}</p>
+  <div class="star-reward" aria-label="${rating} out of 3 stars">${'★'.repeat(rating)}<span style="opacity:.15">${'★'.repeat(3-rating)}</span></div>
+  <p>${game.score} points · ${game.moves} moves to spare</p><p class="arcade-win-note">${starMessage}</p>${resultGoals()}
+  ${btn(finalLevel?'Level select':'Next level','next',true)}${btn(arcadeLabel,'arcade')}${btn('Play again','retry')}${btn('Choose a level','choose')}${btn('Main menu','menu')}`;
+}
+function openModal(kind){if(kind!=='ad')stopAdTimer();if(!['ad','purchase'].includes(kind)&&wallet.pending)wallet.cancel(wallet.pending.id);disarmSkill();cancel();clearHints();if(['settings','help'].includes(kind)&&kind!==modalKind)settingsReturn=modalKind||'game';if($('overlay').hidden)lastFocus=document.activeElement;const changed=modalKind!==kind;paused=true;modalKind=kind;syncMusic();const m=$('modal');m.classList.toggle('shop-modal',kind==='shop');m.classList.toggle('arcade-modal',kind==='arcade');m.setAttribute('aria-label',({arcade:'Arcade restoration',shop:'Demo shop',purchase:'Simulated purchase',ad:'Simulated rewarded ad',receipt:'Demo reward'})[kind]||'Game menu');let html='';const close='<button class="close" id="close" aria-label="Close">×</button>';
+if(kind==='menu'){html='<span class="crest">↻</span><div class="eyebrow" style="margin-top:20px">Flip. Match. Repeat.</div><h2>Flip<br><i>Happens.</i></h2><p>A little strategy. A little chaos.<br>One flip can change everything.</p>'+btn(save.current?'Continue playing':'Start flipping','play',true)+btn('Choose a level','choose')+btn('Restore the arcade','arcade')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="help">How to play</button><button id="settings">Settings</button></div>';}
+if(kind==='levels'){html='<div class="eyebrow">Level select</div><h2>Pick your next flip.</h2><p>Replay levels to improve your best rating and earn arcade stars.</p><div class="level-grid">'+Engine.levels.map((l,i)=>`<button class="level-button ${i===save.unlocked?'current':''}" data-level="${i}" ${i>save.unlocked?'disabled':''} aria-label="Level ${i+1}, ${l.name}${i>save.unlocked?', locked':save.stars[i]?', '+save.stars[i]+' out of 3 stars':''}">${i>save.unlocked?'▣':i+1}<small>${save.stars[i]?'★'.repeat(save.stars[i]):i>save.unlocked?'Locked':'Play'}</small></button>`).join('')+'</div>'+btn('Restore the arcade','arcade')+btn('Main menu','menu');}
+if(kind==='pause'){html='<span class="crest">II</span><div class="eyebrow" style="margin-top:20px">Time out</div><h2>Hold that flip.</h2><p>Your next big move can wait.</p>'+btn('Back to the game','resume',true)+btn('Restart level','retry')+btn('Choose a level','choose')+btn('Restore the arcade','arcade')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="settings">Settings</button><button id="menu">Main menu</button></div>';}
 if(kind==='settings'){html=close+'<div class="eyebrow">Your setup</div><h2>Play it your way.</h2><p>Set the sound. Find your flow.</p><div class="setting">Sound effects<button class="switch" id="sound" aria-pressed="'+save.sound+'">'+(save.sound?'On':'Off')+'</button></div><div class="setting">Background music<button class="switch" id="music" aria-pressed="'+save.music+'">'+(save.music?'On':'Off')+'</button></div><p style="margin-top:20px;font-size:12px">Your levels and settings are saved on this browser.</p>'+btn('Done','done',true);}
-if(kind==='help'){html=close+'<div class="eyebrow">How to play</div><h2>Learn the flip side.</h2><p>Tap one tile, or drag through identical tiles touching up, down, left or right. Release to transform the selection for <b>one move</b>.</p><div class="pairs" style="justify-content:center">'+icons[0]+'↔'+icons[1]+' &nbsp; '+icons[2]+'↔'+icons[3]+'</div><p>Straight rows or columns of <b>3 or more</b> identical tiles clear automatically. Bent clusters alone do not count. Overlapping valid lines clear together. If no match forms, the flipped tiles return to their original types; the flip still uses one move. Falling tiles can create free cascades. Match a straight line of 4 to earn a Vertical bomb. Match 5 or more, or crossing valid lines, to earn a Pulse bomb. Select an earned skill, then tap a tile: Vertical clears its column; Pulse clears a 3 by 3 area. Skills cost no moves. Cascades can earn more skills. Complete every collection goal before your moves run out.</p><p style="font-size:12px">Release outside the board to cancel. Keyboard: arrows to navigate, Space to select a path, Enter to transform, Escape to cancel.</p>'+btn('Got it','done',true);}
-if(kind==='win'||kind==='lose'){const won=kind==='win';html='<span class="crest">'+(won?'✦':'↻')+'</span><div class="eyebrow" style="margin-top:20px">LEVEL '+(game.level+1)+' · '+game.config.name+'</div><h2>'+(won?(game.level===7?'You made it happen!':'Flip, yeah!'):'Flips happen.')+'</h2><p>'+(won?'Targets cleared. Next challenge unlocked.':'Out of moves. Try a new angle and give it another flip.')+'</p>'+(won?'<div class="star-reward">'+'★'.repeat(save.stars[game.level])+'<span style="opacity:.15">'+'★'.repeat(3-save.stars[game.level])+'</span></div><p>'+game.score+' points · '+game.moves+' moves to spare</p>':'')+'<div class="result-goals">'+Object.entries(game.config.goals).map(([t,n])=>'<span>'+icons[t]+Math.min(n,game.collected[t])+'/'+n+'</span>').join('')+'</div>'+(won?'':continueChoices())+btn(won?(game.level===7?'Level select':'Next level'):'Try again',won?'next':'retry',won)+(won?btn('Play again','retry'):'')+btn('Choose a level','choose')+btn('Main menu','menu');}
+if(kind==='help'){html=close+'<div class="eyebrow">How to play</div><h2>Learn the flip side.</h2><p>Tap one tile, or drag through identical tiles touching up, down, left or right. Release to transform the selection for <b>one move</b>.</p><div class="pairs" style="justify-content:center">'+icons[0]+'↔'+icons[1]+' &nbsp; '+icons[2]+'↔'+icons[3]+'</div><p>Straight rows or columns of <b>3 or more</b> identical tiles clear automatically. Bent clusters alone do not count. Overlapping valid lines clear together. If no match forms, the flipped tiles return to their original types; the flip still uses one move. Falling tiles can create free cascades. Match a straight line of 4 to earn a Vertical bomb. Match 5 or more, or crossing valid lines, to earn a Pulse bomb. Select an earned skill, then tap a tile: Vertical clears its column; Pulse clears a 3 by 3 area. Skills cost no moves. Cascades can earn more skills. Complete every collection goal before your moves run out.</p><p>Spend stars from your best level ratings to restore arcade rooms. Finished rooms earn demo coins and unlock new board frames.</p><p style="font-size:12px">Release outside the board to cancel. Keyboard: arrows to navigate, Space to select a path, Enter to transform, Escape to cancel.</p>'+btn('Got it','done',true);}
+if(kind==='arcade') html=arcadeMarkup();
+if(kind==='win') html=winMarkup();
+if(kind==='lose') {
+ html=`<span class="crest">↻</span><div class="eyebrow">Level ${game.level+1} · ${game.config.name}</div><h2>Flips happen.</h2><p>Out of moves. Try a new angle and give it another flip.</p>${resultGoals()}`+continueChoices()+btn('Try again','retry')+btn('Choose a level','choose')+btn('Main menu','menu');
+}
 const commerce=commerceMarkup(kind);if(commerce!==null)html=commerce;
-$('overlay').hidden=false;m.innerHTML=html;const on=(id,fn)=>m.querySelector('#'+id)?.addEventListener('click',fn);on('play',()=>{const s=save.current;start(s&&s.level<=save.unlocked?s.level:save.unlocked,!!s);});on('choose',()=>openModal('levels'));on('menu',()=>openModal('menu'));on('shop',showShop);on('settings',()=>openModal('settings'));on('help',()=>openModal('help'));on('retry',()=>start(game.level));on('resume',closeModal);on('close',closeModal);on('done',closeModal);on('next',()=>game.level===7?openModal('levels'):start(game.level+1));on('sound',()=>{save.sound=!save.sound;persist();openModal('settings');sfx('select');});on('music',()=>{save.music=!save.music;initAudio();persist();openModal('settings');});m.querySelectorAll('[data-level]').forEach(b=>b.addEventListener('click',()=>start(Number(b.dataset.level))));wireCommerce(kind);m.querySelector('.primary:not(:disabled),button:not(:disabled)')?.focus();}
+$('overlay').hidden=false;m.innerHTML=html;if(changed)$('overlay').scrollTop=0;const on=(id,fn)=>m.querySelector('#'+id)?.addEventListener('click',fn);on('play',()=>{const s=save.current;start(s&&s.level<=save.unlocked?s.level:save.unlocked,!!s);});on('choose',()=>openModal('levels'));on('menu',()=>openModal('menu'));on('shop',showShop);on('arcade',showArcade);on('arcadeBack',closeModal);on('arcadeLevels',()=>openModal('levels'));on('settings',()=>openModal('settings'));on('help',()=>openModal('help'));on('retry',()=>start(game.level));on('resume',closeModal);on('close',closeModal);on('done',closeModal);on('next',()=>game.level===Engine.levels.length-1?openModal('levels'):start(game.level+1));on('sound',()=>{save.sound=!save.sound;persist();openModal('settings');sfx('select');});on('music',()=>{save.music=!save.music;initAudio();persist();openModal('settings');});m.querySelectorAll('[data-level]').forEach(b=>b.addEventListener('click',()=>start(Number(b.dataset.level))));wireCommerce(kind);
+m.querySelector('[data-restore]')?.addEventListener('click',event=>restoreArcade(Number(event.currentTarget.dataset.restore)));
+for(const button of m.querySelectorAll('[data-arcade-frame]'))button.onclick=()=>selectArcadeFrame(button.dataset.arcadeFrame);
+const focus=m.querySelector('.primary:not(:disabled)')||m.querySelector('button:not(:disabled)');
+focus?.focus({preventScroll:true});
+}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(armedSkill){disarmSkill();status('Skill cancelled - No charge used');return;}if(!$('overlay').hidden)closeModal();else if(pointer===null)openModal('pause');}if(e.key==='Tab'&&!$('overlay').hidden){const els=[...$('modal').querySelectorAll('button:not(:disabled)')],first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 $('shopTop').onclick=showShop;
+$('arcadeTop').onclick=showArcade;
 $('pause').onclick=()=>openModal('pause');$('settingsTop').onclick=()=>openModal('settings');$('brand').onclick=()=>openModal('menu');$('levelsTop').onclick=()=>openModal('levels');$('restart').onclick=()=>{if(!paused&&game.state==='ready')openModal('pause');};$('hint').onclick=()=>{if(paused||game.state!=='ready')return;disarmSkill();clearHints();const path=Engine.hint(game.board,game.config.width);if(path){path.forEach(i=>$('board').children[i].classList.add('hint'));status('<b>Try flipping the glowing tile'+(path.length>1?'s':'')+'.</b> · Hints use no moves');hintTimer=setTimeout(clearHints,4000);}else status('Flip a tile to bring its paired type closer.');};
 $('cancelSkill').onclick=()=>{disarmSkill();status('Skill cancelled - No charge used');};
 $('board').addEventListener('pointerleave',clearSkillPreview);

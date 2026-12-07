@@ -1,6 +1,18 @@
-# Verification — 5 December 2026
+# Verification
 
-## Mock purchases, rewarded ads and continues
+## Arcade progression — 7 December 2026
+
+All eight automated suites passed, including 13 arcade progression checks and
+the existing matching, gravity, rollback and bomb suites. The offline build
+contains all four scripts in dependency order.
+
+An integration check ran the offline bundle with a simulated DOM. It loaded a
+legacy save, cleared a level with a keyboard flip, credited two stars for an
+improved rating, restored the Lobby, and granted its 100 coins once. A reload
+preserved the wallet, completed upgrades and equipped Lobby frame. This check
+covered game behavior and save wiring. Visual browser preview was unavailable.
+
+## Mock purchases, rewarded ads and continues — 5 December 2026
 
 All 15 mock-economy checks and 4 added-move checks pass alongside the existing
 matching, gravity, rollback and bomb suites. Tests cover confirmed/cancelled

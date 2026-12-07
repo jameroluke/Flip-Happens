@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="WebGame/src/styles.css">
   <script defer src="WebGame/src/engine.js"></script>
   <script defer src="WebGame/src/economy.js"></script>
+  <script defer src="WebGame/src/progression.js"></script>
   <script defer src="WebGame/src/app.js"></script>
 </head>
 <body>
@@ -19,6 +20,7 @@
     <div class="header-actions">
       <span class="subtle">One flip can change everything.</span>
       <button class="text-btn" id="levelsTop">Level select</button>
+      <button class="arcade-button" id="arcadeTop" aria-label="Arcade, 0 stars available">Arcade <span class="arcade-star-count" aria-hidden="true">★ <b id="arcadeStars">0</b></span></button>
       <button class="wallet-button" id="shopTop" aria-label="Shop and demo coins">Shop <span>✦ <b id="walletBalance">250</b></span></button>
       <button class="icon-btn" id="settingsTop" aria-label="Settings">⚙</button>
     </div>

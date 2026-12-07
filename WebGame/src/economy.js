@@ -110,6 +110,12 @@ const Economy = (() => {
       return true;
     }
 
+    credit(amount) {
+      if (this._busy || !positiveSafeInteger(amount) || !canAdd(this.coins, amount)) return false;
+      this.coins += amount;
+      return true;
+    }
+
     cancel(id) {
       if (this._busy || !this.pending || this.pending.id !== id) return false;
       this.pending.status = 'cancelled';

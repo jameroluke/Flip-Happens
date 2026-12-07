@@ -13,6 +13,7 @@ MVP brief; it can coexist with future Unity assets in the repository.
   refills, objective accounting, move costs and win/lose conditions.
 - `src/economy.js`: local mock coin wallet, purchase tickets, ad timers, claims
   and atomic coin exchanges. It contains no payment or advertising SDK.
+- `src/progression.js`: arcade rooms, upgrade costs, available stars and room rewards.
 - `src/app.js`: pointer/keyboard input, menus, animation timing, sound, music and
   browser-local saves.
 - `tests/core.cjs`: 15 scenario checks on the exact engine included in the build.
@@ -26,6 +27,7 @@ MVP brief; it can coexist with future Unity assets in the repository.
 - `tests/economy.cjs`: simulated purchases, ads, cancellation, duplicate-claim
   protection, balances and durable profile loading.
 - `tests/continues.cjs`: added moves and same-board continuation guards.
+- `tests/progression.cjs`: star balance, sequential upgrades, room rewards and save restoration.
 - `scripts/build.cjs`: bundles the source into one standalone HTML file.
 
 ## Build and test
@@ -37,8 +39,8 @@ npm test
 npm run build
 ```
 
-There are no dependencies to install. `npm test` builds first, checks all three
-browser scripts for syntax errors, and runs all seven test suites. The generated
+There are no dependencies to install. `npm test` builds first, checks all four
+browser scripts for syntax errors, and runs all eight test suites. The generated
 `dist/index.html` contains all styling, code and tile artwork and can be copied
 anywhere and played offline. Build output and temporary publishing files are
 ignored by Git; editable source and tests are kept in the repository.
@@ -112,12 +114,21 @@ the board or cancel the pointer interaction to use no move.
 Keyboard: arrows navigate, Space adds a tile to the path, Enter flips, Escape
 cancels a selection. Escape cancellation does not open Pause.
 
-## Progress
+## Arcade progression
 
-Eight levels, objectives, star rewards and an unfinished stable board save in
-browser storage. Sound and music have separate saved toggles. Existing saves on
-the same hosted address are read from the previous prototype's storage key and
-saved under `flip-happens-v1` after the update. Different addresses and offline
+1. Finish puzzle levels to earn up to three stars per level based on moves left.
+   Improving your best rating earns the difference in stars.
+2. Open **Arcade** and spend your available stars on upgrades. The Lobby, Cabinet
+   Row, Prize Counter and Main Stage have three upgrades each. Restoring all four
+   takes 21 of the 24 available stars.
+3. Finish a room to collect its one-time demo coin reward and unlock its board
+   frame. Equip a frame in **Arcade** or tap it again to return to the default.
+   Spend the coins in **Shop** on extra moves or bomb charges.
+
+Best ratings from existing saves count toward restoration. Level unlocks,
+restored rooms, the equipped frame, wallet, unfinished board and sound settings
+save in the browser. A save from the older prototype can migrate to
+`flip-happens-v1` on the same hosted address. Different addresses and offline
 files have separate browser saves.
 
 ## Mock purchases and rewarded ads

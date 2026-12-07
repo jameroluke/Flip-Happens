@@ -2,7 +2,9 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const html=fs.readFileSync(path.join(root,'dist/index.html'),'utf8');
-const scripts=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+const bundle=[...html.matchAll(/<script id="([^"]+)">([\s\S]*?)<\/script>/g)];
+assert.deepEqual(bundle.map(match=>match[1]),['engine','economy','progression','app']);
+const scripts=bundle.map(match=>match[2]);
 scripts.forEach(s=>new vm.Script(s));
 const sandbox={module:{exports:{}}};vm.runInNewContext(scripts[0],sandbox);const E=sandbox.module.exports;
 let passed=0;const test=(name,fn)=>{fn();passed++;console.log('PASS '+name);};

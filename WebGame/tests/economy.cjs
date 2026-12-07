@@ -275,4 +275,17 @@ test('Economy runs in a browser-style scope without DOM, network or CommonJS', (
   assert.equal(wallet.coins, 300);
 });
 
+test('Arcade credits add coins without counting as a purchase or ad', () => {
+  const wallet = new Wallet({coins: 250, purchases: 2, adViews: 3});
+  assert.equal(wallet.credit(100), true);
+  const expected = {coins: 350, purchases: 2, adViews: 3};
+  assert.deepEqual(wallet.snapshot(), expected);
+  for (const invalid of [0, -1, 0.5, Number.MAX_SAFE_INTEGER]) {
+    assert.equal(wallet.credit(invalid), false);
+    assert.deepEqual(wallet.snapshot(), expected);
+  }
+  assert.equal(wallet.spend(75, () => true), true);
+  assert.equal(wallet.coins, 275);
+});
+
 console.log(`\n${passed} mock-economy checks passed.`);

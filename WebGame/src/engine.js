@@ -12,6 +12,26 @@ const Engine=(()=>{
   {name:'Flip Happens',subtitle:'Bring it all together',moves:24,goals:{0:50,1:50,2:50,3:50}}
  ].map(l=>({...l,width:7,height:7}));
  const pair=t=>t^1;
+ // One flip's match history only: at least one cascade and both colors of a pair.
+ function pairedCascadeShape(waves) {
+  if (!Array.isArray(waves)) return null;
+  const colors = new Set();
+  let matchedWaves = 0;
+  for (const wave of waves) {
+   if (!Array.isArray(wave)) continue;
+   let nonempty = false;
+   for (const type of wave) {
+    if (!Number.isInteger(type) || type < 0 || type > 3) continue;
+    colors.add(type);
+    nonempty = true;
+   }
+   if (nonempty) matchedWaves++;
+  }
+  if (matchedWaves < 2) return null;
+  if (colors.has(0) && colors.has(1)) return 'squares';
+  if (colors.has(2) && colors.has(3)) return 'circles';
+  return null;
+ }
  function adjacent(a,b,w){return Number.isInteger(a)&&Number.isInteger(b)&&Math.abs(a%w-b%w)+Math.abs(Math.floor(a/w)-Math.floor(b/w))===1;}
  function neighbors(i,w,n){return [i-w,i+w,i%w?i-1:-1,i%w<w-1?i+1:-1].filter(j=>j>=0&&j<n);}
  function runs(board, w) {
@@ -86,7 +106,47 @@ const Engine=(()=>{
  function transform(board,path,w){if(!validPath(board,path,w))return false;for(const i of path)board[i]=pair(board[i]);return true;}
  function hint(board,w){for(let i=0;i<board.length;i++){for(const path of [[i],...neighbors(i,w,board.length).filter(j=>board[i]===board[j]).map(j=>[i,j])]){const b=board.slice();transform(b,path,w);if(groups(b,w).length)return path;}}return null;}
  function generate(w=7,h=7,rng=Math.random){for(let attempt=0;attempt<1000;attempt++){const b=Array(w*h).fill(null);let ok=true;for(let i=0;i<b.length;i++){const choices=[0,1,2,3];for(let j=3;j>0;j--){const k=Math.floor(rng()*(j+1));[choices[j],choices[k]]=[choices[k],choices[j]];}let found=false;for(const t of choices){b[i]=t;if(!groups(b,w).length){found=true;break;}}if(!found){ok=false;break;}}if(ok&&hint(b,w))return b;}throw Error('Unable to create a playable board');}
- function gravity(board,w,h,rng=Math.random){const before=board.slice(),changed=[],spawn=[];for(let x=0;x<w;x++){const survivors=[];for(let y=h-1;y>=0;y--)if(board[y*w+x]!==null)survivors.push(board[y*w+x]);for(let y=h-1,k=0;y>=0;y--,k++){const i=y*w+x;board[i]=k<survivors.length?survivors[k]:null;if(board[i]===null)spawn.push(i);}}for(const i of spawn){let t=Math.floor(rng()*4);board[i]=t;/* Favor calmer refills; gravity matches and occasional spawn matches still cascade. */if(groups(board,w).some(g=>g.includes(i))&&rng()<.85){for(let offset=1;offset<4;offset++){board[i]=(t+offset)%4;if(!groups(board,w).some(g=>g.includes(i)))break;}}}for(let i=0;i<board.length;i++)if(board[i]!==before[i])changed.push(i);return changed;}
+ function gravity(board,w,h,rng=Math.random,fallDistances) {
+  const before=board.slice(),changed=[],spawn=[];
+  if (fallDistances) {
+   fallDistances.length=board.length;
+   fallDistances.fill(0);
+  }
+  for (let column=0;column<w;column++) {
+   let destinationRow=h-1;
+   for (let row=h-1;row>=0;row--) {
+    const type=board[row*w+column];
+    if (type===null) continue;
+    const destination=destinationRow*w+column;
+    board[destination]=type;
+    if (fallDistances) fallDistances[destination]=destinationRow-row;
+    destinationRow--;
+   }
+   // Spawn the replacement tiles in order just above the top of this column.
+   const vacancies=destinationRow+1;
+   for (;destinationRow>=0;destinationRow--) {
+    const destination=destinationRow*w+column;
+    board[destination]=null;
+    spawn.push(destination);
+    if (fallDistances) fallDistances[destination]=vacancies;
+   }
+  }
+  for (const index of spawn) {
+   const type=Math.floor(rng()*4);
+   board[index]=type;
+   // Favor calmer refills while allowing occasional spawn matches.
+   if (groups(board,w).some(group=>group.includes(index))&&rng()<.85) {
+    for (let offset=1;offset<4;offset++) {
+     board[index]=(type+offset)%4;
+     if (!groups(board,w).some(group=>group.includes(index))) break;
+    }
+   }
+  }
+  for (let index=0;index<board.length;index++) {
+   if (board[index]!==before[index]) changed.push(index);
+  }
+  return changed;
+ }
  class Game{
   constructor(level=0,rng=Math.random){this.level=level;this.config=levels[level];this.rng=rng;this.board=generate(this.config.width,this.config.height,rng);this.moves=this.config.moves;this.collected=[0,0,0,0];this.state='ready';this.score=0;this.waves=0;this.pendingFlip=null;this.pendingBlast=null;this.skills={pulse:0,vertical:0};this.lastRewards={pulse:0,vertical:0};this.moveAdUsed=false;}
   begin(path) {
@@ -154,9 +214,9 @@ const Engine=(()=>{
    this.state='ready';
    return true;
   }
-  refill(){return gravity(this.board,this.config.width,this.config.height,this.rng);}
+  refill(fallDistances){return gravity(this.board,this.config.width,this.config.height,this.rng,fallDistances);}
   finish(){if(this.pendingBlast||groups(this.board,this.config.width).length||this.board.includes(null))throw Error('Unresolved board');this.revertUnmatchedFlip();this.state=Object.entries(this.config.goals).every(([t,n])=>this.collected[t]>=n)?'won':this.moves<=0?'lost':'ready';return this.state;}
  }
- return {names,levels,pair,adjacent,neighbors,runs,groups,matchRewards,blastCells,validPath,transform,hint,generate,gravity,Game};
+ return {names,levels,pair,pairedCascadeShape,adjacent,neighbors,runs,groups,matchRewards,blastCells,validPath,transform,hint,generate,gravity,Game};
 })();
 if(typeof module!=='undefined')module.exports=Engine;

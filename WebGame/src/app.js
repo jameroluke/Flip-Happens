@@ -1,6 +1,10 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id),STORE='flip-happens-v1',LEGACY_STORE='wedding-escape-v1';
-const save={unlocked:0,stars:[],sound:true,music:false,current:null,economy:null,arcade:null,arcadeTheme:''};
+const PAIRED_CASCADE_REWARD=75;
+function freshProfile() {
+ return {unlocked:0,stars:[],sound:true,music:false,current:null,economy:null,arcade:{completed:0},arcadeTheme:'',pairedCascade:null,tutorialSeen:false};
+}
+let save=freshProfile();
 try {
  const stored=JSON.parse(localStorage.getItem(STORE)||localStorage.getItem(LEGACY_STORE));
  if (stored&&typeof stored==='object') {
@@ -12,13 +16,31 @@ try {
   save.economy=stored.economy;
   save.arcade=stored.arcade;
   save.arcadeTheme=stored.arcadeTheme;
+  if (stored.pairedCascade==='squares'||stored.pairedCascade==='circles') save.pairedCascade=stored.pairedCascade;
+  const hasProgress=Boolean(save.current||save.unlocked||save.stars.some(Boolean)||save.pairedCascade);
+  save.tutorialSeen=stored.tutorialSeen===true||(stored.tutorialSeen===undefined&&hasProgress);
  }
 } catch {}
 save.arcade={completed:Progression.getProgress(save.stars,save.arcade).completed};
-const wallet=new Economy.Wallet(save.economy||{});
+let wallet=new Economy.Wallet(save.economy||{});
 let game=new Engine.Game(),epoch=0,paused=true,selection=[],pointer=null,modalKind='',lastFocus=null,hintTimer,settingsReturn='menu',armedSkill=null;let audio,musicTimer,noteIndex=0;
 let gameStarted=false,shopReturn='menu',adReturn='shop',receiptReturn='shop',receiptText='',adTimer=null;
 let arcadeReturn='menu', winRating=null;
+let storyReturn='menu';
+let challengeNotice='';
+let tutorial=null,debugLevels=false,debugRun=false;
+const tutorialSteps=[
+ {title:'Flip one tile',text:'Tap the highlighted blue square to make a row of three pink squares.',board:[0,1,1,2,3,0,3,2,3],targets:[0]},
+ {title:'Flip a pair',text:'Drag across both highlighted green circles to turn them amber. You can also select them one at a time.',board:[2,2,3,0,1,0,1,3,1],targets:[0,1]},
+ {title:'Ready to flip',text:'Collect the tiles shown above the board before you run out of moves. Win to earn stars for restoring the arcade.'}
+];
+const arcadeStory={
+ prologue:{title:'The Keys',text:'The keys to Flip Arcade arrive in a paper coin roll. Inside is a note from Jo, the old owner. “Get the lights on. Start with the lobby. And whatever you do, keep both sets of controls on the Flip cabinet.”'},
+ lobby:{title:'Opening Night',text:'Behind the welcome sign, you find a photo of a kid standing on a milk crate to reach the Flip controls. On the back, Jo wrote, “Mika’s first game. She flipped a whole row by accident and beat my high score.”'},
+ 'cabinet-row':{title:'Two Sets of Initials',prop:'JO + MIKA',text:'When the Flip cabinet powers up, its record is still there. JO + MIKA. Two players, one score. You find a scrap of paper taped beside the second joystick. “You line them up. I flip them.”'},
+ 'prize-counter':{title:'Return to Sender',prop:'★',text:'In the prize drawer, you find tickets folded into stars and an envelope addressed to Mika. “You said you’d come back when you could beat your own record. The second joystick is still yours.” The envelope is stamped RETURN TO SENDER.'},
+ 'main-stage':{title:'One More Game',prop:'FLIP ARCADE',text:'The marquee lights up just as a woman and her daughter stop at the door. The woman spots the old photo and laughs. “I still remember that flip,” Mika says. Then she pulls a milk crate up to the second joystick and turns to her daughter. “Your turn.”'}
+};
 const svg=(name,body)=>`<svg class="piece" data-art="${name}" viewBox="0 0 50 50" aria-hidden="true">${body}</svg>`;
 // Two tile families. Each transformation pair shares identical geometry.
 const square=(base,shadow,shine)=>svg('square',`<rect x="6" y="9" width="38" height="37" rx="10" fill="${shadow}"/><rect x="6" y="4" width="38" height="37" rx="10" fill="${base}"/><rect x="11" y="9" width="28" height="27" rx="6" fill="none" stroke="${shine}" stroke-width="2" opacity=".65"/><path d="M14 12h13" stroke="${shine}" stroke-width="3" stroke-linecap="round"/>`);
@@ -34,21 +56,33 @@ const skillIcons={
  pulse:svg('pulse-bomb','<path d="M30 15c7-5 2-10 8-11" fill="none" stroke="#ffb4dd" stroke-width="3" stroke-linecap="round"/><path d="M38 1v6m-3-3h6" stroke="#ffef9f" stroke-width="2"/><circle cx="24" cy="29" r="17" fill="#a54883" stroke="#ffb6df" stroke-width="2"/><circle cx="24" cy="29" r="10" fill="none" stroke="#ff8fcb" stroke-width="2"/><path d="M24 21v16m-8-8h16" stroke="#ffdfef" stroke-width="3" stroke-linecap="round"/>'),
  vertical:svg('vertical-bomb','<path d="M25 3l-7 8h14zM25 47l-7-8h14z" fill="#a0f6ff"/><path d="M25 11v28" stroke="#4bd8e8" stroke-width="8"/><rect x="15" y="17" width="20" height="16" rx="5" fill="#20798e" stroke="#a0f6ff" stroke-width="2"/><path d="M28 19l-7 8h6l-5 6 9-9h-6z" fill="#dfff90"/>')
 };
-$('pairs').innerHTML=icons[0]+'<span>↔</span>'+icons[1]+'<span style="width:9px"></span>'+icons[2]+'<span>↔</span>'+icons[3];
 function renderWallet() {$('walletBalance').textContent=wallet.coins.toLocaleString();$('shopTop').setAttribute('aria-label',`Shop, ${wallet.coins} demo coins`);}
-function persist(){save.economy=wallet.snapshot();renderWallet();renderArcadeStatus();try{localStorage.setItem(STORE,JSON.stringify(save));}catch{}}
-function snapshot(){if(['ready','lost'].includes(game.state)){save.current={level:game.level,board:game.board.slice(),moves:game.moves,collected:game.collected.slice(),score:game.score,skills:{...game.skills},moveAdUsed:game.moveAdUsed,state:game.state};persist();}}
+function writeProfile(profile) {
+ try {localStorage.setItem(STORE,JSON.stringify(profile));return true;} catch {return false;}
+}
+function renderProfile(){renderWallet();renderArcadeStatus();renderChallenge();}
+function persist(){save.economy=wallet.snapshot();renderProfile();writeProfile(save);}
+function snapshot(){if(!debugRun&&['ready','lost'].includes(game.state)){save.current={level:game.level,board:game.board.slice(),moves:game.moves,collected:game.collected.slice(),score:game.score,skills:{...game.skills},moveAdUsed:game.moveAdUsed,state:game.state};persist();}}
 function initAudio(){try{audio??=new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume();}catch{}}
 function tone(freq,duration=.12,vol=.07,type='sine'){if(!audio)return;const o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,audio.currentTime);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+duration);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+duration);}
 function sfx(which){if(!save.sound)return;initAudio();if(which==='blast'){tone(95,.4,.09,'triangle');setTimeout(()=>tone(180,.3,.04),90);return;}if(which==='select')tone(460+selection.length*40,.08,.035);else if(which==='clear'){tone(660+Math.min(game.waves,5)*80,.23);setTimeout(()=>tone(990,.2,.035),65);}else if(which==='win'){[523,659,784,1046].forEach((n,i)=>setTimeout(()=>tone(n,.4),i*130));}else tone(330,.13,.04);}
 function syncMusic(){clearInterval(musicTimer);if(save.music&&!paused&&!document.hidden){initAudio();const notes=[261.63,329.63,392,523.25,392,329.63,293.66,392];musicTimer=setInterval(()=>tone(notes[noteIndex++%notes.length],1.1,.018,'triangle'),650);}}
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&game.state==='ready'&&!paused)openModal('pause');syncMusic();});
-function renderBoard(falling=[]) {
+const FALL_MS=250;
+function renderBoard(fallDistances=[]) {
  const board = $('board'), focus = document.activeElement?.dataset?.index;
+ const width=game.config.width;
+ const falling=fallDistances.some(Boolean);
+ const rowHeight=falling?board.children[0].getBoundingClientRect().height+parseFloat(getComputedStyle(board).rowGap):0;
  board.setAttribute('aria-busy', String(game.state === 'resolving'));
- board.dataset.phase = game.state === 'resolving' ? 'settling' : game.state;
- board.style.setProperty('--cols', game.config.width);
- board.innerHTML = game.board.map((t,i)=>`<button type="button" class="tile${falling.includes(i)?' falling':''}" data-index="${i}" aria-label="${Engine.names[t]||'Empty'}, row ${Math.floor(i/game.config.width)+1}, column ${i%game.config.width+1}" tabindex="${i===Number(focus||0)?0:-1}">${t===null?'':icons[t]}</button>`).join('');
+ board.dataset.phase = falling ? 'falling' : game.state === 'resolving' ? 'settling' : game.state;
+ board.style.setProperty('--cols', width);
+ if (falling) board.style.setProperty('--fall-duration', `${FALL_MS}ms`);
+ board.innerHTML = game.board.map((t,i)=>{
+  const distance=(fallDistances[i]||0)*rowHeight;
+  const motion=distance?` style="--fall-offset:-${distance}px"`:'';
+  return `<button type="button" class="tile${distance?' falling':''}"${motion} data-index="${i}" aria-label="${Engine.names[t]||'Empty'}, row ${Math.floor(i/width)+1}, column ${i%width+1}" tabindex="${i===Number(focus||0)?0:-1}">${t===null?'':icons[t]}</button>`;
+ }).join('');
  if (focus !== undefined && !paused) board.children[focus]?.focus({preventScroll:true});
 }
 function animateTiles(indices, phase) {
@@ -61,7 +95,33 @@ function animateTiles(indices, phase) {
  for (const i of indices) board.children[i].classList.add(phase);
  board.dataset.phase = phase;
 }
-function renderHUD(){const l=game.config;$('levelLabel').textContent=`LEVEL ${String(game.level+1).padStart(2,'0')} · ${l.name.toUpperCase()}`;$('moves').textContent=game.moves;$('moves').style.color=game.moves<=4?'#ff9caa':'';$('goals').innerHTML='<div><h2>Level targets</h2><p class="caption">Collect matching tiles</p></div>'+Object.entries(l.goals).map(([t,n])=>`<div class="goal">${icons[t]}<div><div class="goal-name">${Engine.names[t]}${game.collected[t]>=n?' ✓':''}</div><div class="goal-numbers">${Math.min(n,game.collected[t])} <span>/ ${n}</span></div><div class="bar"><i style="width:${Math.min(100,game.collected[t]/n*100)}%"></i></div></div></div>`).join('');$('journeyText').textContent=l.subtitle;$('route').innerHTML=Engine.levels.map((_,i)=>`<span class="${save.stars[i]?'done':''}"></span>`).join('');renderSkills();}
+function renderHUD() {
+ const level=game.config;
+ const goals=Object.entries(level.goals);
+ const remaining=goals.reduce((sum,[type,target])=>sum+Math.max(0,target-game.collected[type]),0);
+ $('levelLabel').textContent=`Level ${String(game.level+1).padStart(2,'0')} · ${level.name}${debugRun?' · Practice':''}`;
+ $('score').textContent=game.score.toLocaleString();
+ $('tilesRemaining').textContent=remaining;
+ $('moves').textContent=game.moves;
+ $('moves').style.color=game.moves<=4?'#ff9caa':'';
+ $('goals').innerHTML=goals.map(([type,target])=>{
+  const count=Math.min(target,game.collected[type]);
+  return `<div class="goal${count===target?' goal-complete':''}" role="group" aria-label="${Engine.names[type]}, ${count} of ${target}">${icons[type]}<span aria-hidden="true">${count}<small> / ${target}</small></span></div>`;
+ }).join('');
+ renderSkills();
+}
+function showScorePops(cells,points) {
+ if (!cells.length) return;
+ const layer=$('matchEffects');
+ const bounds=layer.getBoundingClientRect();
+ const tiles=$('board').children;
+ layer.innerHTML=cells.map(index=>{
+  const tile=tiles[index].getBoundingClientRect();
+  const x=tile.left+tile.width/2-bounds.left;
+  const y=tile.top+tile.height/2-bounds.top;
+  return `<span class="score-pop" style="left:${x}px;top:${y}px">+${points}</span>`;
+ }).join('');
+}
 function renderSkills() {
  $('skillButtons').innerHTML=['vertical','pulse'].map(kind=>`<button type="button" class="skill-button ${armedSkill===kind?'armed':''}" data-skill="${kind}" aria-pressed="${armedSkill===kind}" aria-label="${skillNames[kind]}, ${game.skills[kind]} ${game.skills[kind]===1?'charge':'charges'}" ${paused||game.state!=='ready'||!game.skills[kind]?'disabled':''}>${skillIcons[kind]}<span>${skillNames[kind]}<small>${kind==='vertical'?'Clear a column':'Clear a 3×3 area'}</small></span><b>${game.skills[kind]}</b></button>`).join('');
  $('cancelSkill').hidden=!armedSkill;
@@ -88,6 +148,16 @@ function armSkill(kind) {
  if(rect.top<0||rect.bottom>innerHeight)$('board').scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 function status(text){$('status').innerHTML=text;}
+function renderChallenge() {
+ const shape=save.pairedCascade;
+ $('flipChallenge').classList.toggle('complete',Boolean(shape));
+ $('flipChallengeReward').textContent=shape?`Completed with ${shape}`:`${PAIRED_CASCADE_REWARD} demo coins`;
+}
+function completePairedCascade(shape) {
+ if (!shape||save.pairedCascade||!wallet.credit(PAIRED_CASCADE_REWARD)) return '';
+ save.pairedCascade=shape;
+ return `Color Pair Cascade complete. +${PAIRED_CASCADE_REWARD} demo coins.`;
+}
 function arcadeProgress() {
  return Progression.getProgress(save.stars,save.arcade);
 }
@@ -97,10 +167,44 @@ function renderArcadeStatus() {
  $('arcadeTop').setAttribute('aria-label',`Arcade, ${progress.availableStars} ${progress.availableStars===1?'star':'stars'} available`);
  const featured=progress.rooms.find(room=>room.id===save.arcadeTheme&&room.status==='restored');
  document.body.dataset.arcadeTheme=featured?.id||'';
+ const latestRoom=progress.rooms.filter(room=>room.status==='restored').at(-1);
+ const scene=latestRoom?.id||'prologue';
+ const stage=$('playScene');
+ if (stage.dataset.scene!==scene) {
+  stage.dataset.scene=scene;
+  stage.innerHTML=storySceneMarkup(scene,latestRoom);
+  $('playChapterTitle').textContent=arcadeStory[scene].title;
+ }
 }
 function showArcade() {
  if (modalKind!=='arcade') arcadeReturn=modalKind||'game';
  openModal('arcade');
+}
+function showStory() {
+ storyReturn=modalKind||'game';
+ openModal('story');
+}
+function storySceneMarkup(scene,room={id:'lobby',upgrades:[]}) {
+ return `<div class="story-scene" data-scene="${scene}" aria-hidden="true">${arcadeArtwork(room)}<span class="story-prop">${arcadeStory[scene].prop||''}</span></div>`;
+}
+function storyMarkup() {
+ const rooms=arcadeProgress().rooms;
+ const restoredRooms=rooms.filter(room=>room.status==='restored');
+ const chapters=[{scene:'prologue'},...restoredRooms.map(room=>({scene:room.id,room}))];
+ const nextRoom=rooms.find(room=>room.status==='current');
+ const chapterList=chapters.map(({scene,room},index)=>{
+  const {title,text}=arcadeStory[scene];
+  return `<details name="arcade-story"${index===chapters.length-1?' open':''}>
+  <summary><span>${index===0?'Prologue':`Chapter ${index}`}</span><strong>${title}</strong></summary>
+  ${storySceneMarkup(scene,room)}
+  <p>${text}</p>
+ </details>`;
+ }).join('');
+ return `<button type="button" class="close" id="close" aria-label="Close story">×</button>
+  <h2 id="storyTitle" tabindex="-1">Player Two</h2>
+  <div class="story-chapters">${chapterList}</div>
+  ${nextRoom?`<p class="story-unlock">Restore ${nextRoom.title} to unlock the next chapter.</p>`:''}
+  ${btn('Back','storyBack')}`;
 }
 function arcadeArtwork(room,compact=false) {
  const built=room.upgrades.filter(upgrade=>upgrade.status==='restored').length;
@@ -141,7 +245,7 @@ function arcadeMarkup() {
    <h3>${next?current.title:'Arcade restored'}</h3>
    ${next?`<span class="arcade-reward">Finish this room to earn ${current.reward} demo coins and unlock its frame.</span><ul class="arcade-upgrades">${upgradeRows}</ul>${action}`:'<span class="arcade-reward">All four rooms and board frames are unlocked.</span>'}
   </div></div>
-  <p class="arcade-notice" id="arcadeNotice" role="status"></p>
+  <div class="arcade-notice-row"><p class="arcade-notice" id="arcadeNotice" role="status"></p><button type="button" class="arcade-story-button" id="story">Read story</button></div>
   <div class="arcade-rooms" aria-label="Arcade rooms">${roomCards}</div>
   <div class="arcade-actions">${btn('Level select','arcadeLevels')}${btn('Back','arcadeBack')}</div>`;
 }
@@ -157,10 +261,16 @@ function restoreArcade(expectedCompleted) {
  const room=previous.rooms[previous.next.roomIndex];
  save.arcade=result.snapshot;
  persist();
- const message=result.coins?`${room.title} restored. +${result.coins} demo coins and a new board frame.`:`${previous.next.title} restored.`;
+ const message=result.coins?`${room.title} restored. +${result.coins} demo coins, a board frame and a story chapter.`:`${previous.next.title} restored.`;
  sfx('clear');
  openModal('arcade');
  $('arcadeNotice').textContent=message;
+ if (result.coins) {
+  const storyButton=$('story');
+  storyButton.textContent='Read new chapter';
+  storyButton.focus();
+  return;
+ }
  const nextButton=$('modal').querySelector('[data-restore]:not(:disabled)');
  (nextButton||$('arcadeLevels')).focus({preventScroll:true});
 }
@@ -177,6 +287,16 @@ function selectArcadeFrame(id) {
 }
 function canAddLevelMoves() {return gameStarted&&['ready','lost'].includes(game.state);}
 function canWatchMoveAd() {return canAddLevelMoves()&&!game.moveAdUsed;}
+function canAddBombs() {
+ return gameStarted&&game.state==='ready'&&Object.values(game.skills).every(count=>Number.isSafeInteger(count+1));
+}
+function grantBombDuo() {
+ if (!canAddBombs()) return false;
+ game.skills.vertical++;
+ game.skills.pulse++;
+ renderHUD();snapshot();
+ return true;
+}
 function grantLevelMoves(amount,fromAd=false) {
  if (!canAddLevelMoves()||(fromAd&&game.moveAdUsed)||!game.addMoves(amount)) return false;
  if (fromAd) game.moveAdUsed=true;
@@ -199,9 +319,7 @@ function buyLevelItem(item) {
  const price=item==='moves'?75:100;
  const granted=wallet.spend(price,()=>{
   if (item==='moves') return grantLevelMoves(5);
-  if (item!=='bombs'||!gameStarted||game.state!=='ready') return false;
-  game.skills.vertical++;game.skills.pulse++;
-  renderHUD();snapshot();return true;
+  return item==='bombs'&&grantBombDuo();
  });
  if (!granted) {$('shopNotice').textContent='Not available yet. Check your coins and current level.';return;}
  showReceipt(item==='moves'?'+5 moves added to this level.':'One Vertical bomb and one Pulse bomb added to this level.');
@@ -283,6 +401,14 @@ $('board').addEventListener('pointercancel',()=>{cancel();status('Selection canc
 $('board').addEventListener('keydown',e=>{if(paused||game.state!=='ready')return;const el=e.target.closest('.tile');if(!el)return;const i=Number(el.dataset.index),w=game.config.width;if(armedSkill&&(e.key==='Enter'||e.key===' ')){e.preventDefault();useSkill(armedSkill,i);return;}const next={ArrowLeft:i%w?i-1:i,ArrowRight:i%w<w-1?i+1:i,ArrowUp:Math.max(0,i-w),ArrowDown:Math.min(game.board.length-1,i+w)}[e.key];if(next!==undefined){e.preventDefault();el.tabIndex=-1;const target=$('board').children[next];target.tabIndex=0;target.focus();}else if(e.key===' '){e.preventDefault();if(pointer===null){pointer='keyboard';selection=[];}select(i);}else if(e.key==='Enter'){e.preventDefault();const path=selection.length?selection.slice():[i];cancel();act(path);}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(armedSkill){disarmSkill();status('Skill cancelled - No charge used');return;}cancel();status('Selection cancelled · No move used');}});
 function clearHints(){clearTimeout(hintTimer);document.querySelectorAll('.hint').forEach(e=>e.classList.remove('hint'));}
 async function wait(ms,token){await new Promise(r=>setTimeout(r,ms));while(paused&&token===epoch)await new Promise(r=>setTimeout(r,60));return token===epoch;}
+function refillBoard(token) {
+ const fallDistances=[];
+ game.refill(fallDistances);
+ renderBoard(fallDistances);
+ renderHUD();
+ // Give the browser time to paint the fall before the next match takes over.
+ return wait(FALL_MS+30,token);
+}
 async function act(path) {
  if (paused || !game.begin(path)) return;
  const token = epoch;
@@ -293,7 +419,6 @@ async function act(path) {
  status('Flip in progress...');
  if (!await wait(240, token)) return;
 
- let total = 0;
  const earned={pulse:0,vertical:0};
  if (!Engine.groups(game.board, game.config.width).length) {
   const reverted = game.revertUnmatchedFlip();
@@ -302,18 +427,19 @@ async function act(path) {
   status('No match · Flipping back');
   sfx('revert');
   if (!await wait(280, token)) return;
- } else {
-  const cleared=await resolveMatches(token,earned);
-  if (cleared===null) return;
-  total=cleared;
+  finishTurn(0,earned);
+  return;
  }
- finishTurn(total,earned);
+ const cascade=await resolveMatches(token,earned);
+ if (cascade===null) return;
+ finishTurn(cascade.total,earned,{pairedShape:Engine.pairedCascadeShape(cascade.matchWaves)});
 }
 async function resolveMatches(token,earned,skillChain=false) {
  let total=0;
+ const matchWaves=[];
  while (true) {
   const matches=Engine.groups(game.board,game.config.width).flat();
-  if (!matches.length) return total;
+  if (!matches.length) return {total,matchWaves};
   animateTiles(matches,'matching');
   const label=skillChain?'Cascade '+game.waves:game.waves?'Cascade '+(game.waves+1):'Match made';
   status(`<b>${label}!</b> · ${matches.length} tiles`);
@@ -321,33 +447,39 @@ async function resolveMatches(token,earned,skillChain=false) {
   if (!await wait(220,token)) return null;
   animateTiles(matches,'clearing');
   if (!await wait(220,token)) return null;
-  total+=game.clear().length;
+  if (!skillChain) matchWaves.push(matches.map(index=>game.board[index]));
+  const scoreBefore=game.score;
+  const cleared=game.clear();
+  total+=cleared.length;
+  showScorePops(cleared,(game.score-scoreBefore)/cleared.length);
   for (const kind of ['pulse','vertical']) earned[kind]+=game.lastRewards[kind];
   const rewardText=rewardMessage(game.lastRewards);
   if (rewardText) {$('announcer').textContent=rewardText;status(`<b>${rewardText}</b>`);}
-  const falling=game.refill();
-  renderBoard(falling);renderHUD();
-  if (!await wait(280,token)) return null;
+  if (!await refillBoard(token)) return null;
  }
 }
 function rewardMessage(earned) {
  return ['vertical','pulse'].filter(kind=>earned[kind]).map(kind=>`+${earned[kind]} ${skillNames[kind]}`).join(' · ');
 }
-function finishTurn(total,earned,usedSkill=false) {
+function finishTurn(total,earned,{usedSkill=false,pairedShape=null}={}) {
  const result = game.finish();
+ challengeNotice=debugRun?'':completePairedCascade(pairedShape);
  renderBoard();
  renderHUD();
  if (result === 'won') {
   status('<b>Targets cleared!</b> - Level complete');
   const rating=game.moves>=game.config.moves*.45?3:game.moves>=game.config.moves*.2?2:1;
-  const previousBest=save.stars[game.level]||0;
-  const previousUnlock=save.unlocked;
-  save.stars[game.level]=Math.max(previousBest,rating);
-  save.unlocked=Math.min(Engine.levels.length-1,Math.max(previousUnlock,game.level+1));
-  winRating={rating,gained:save.stars[game.level]-previousBest,unlocked:save.unlocked>previousUnlock};
-  save.current = null;
-  persist();
-  renderHUD();
+  winRating={rating,gained:0,unlocked:false};
+  if (!debugRun) {
+   const previousBest=save.stars[game.level]||0;
+   const previousUnlock=save.unlocked;
+   save.stars[game.level]=Math.max(previousBest,rating);
+   save.unlocked=Math.min(Engine.levels.length-1,Math.max(previousUnlock,game.level+1));
+   winRating.gained=save.stars[game.level]-previousBest;
+   winRating.unlocked=save.unlocked>previousUnlock;
+   save.current=null;
+   persist();
+  }
   sfx('win');
   openModal('win');
  } else if (result === 'lost') {
@@ -356,7 +488,8 @@ function finishTurn(total,earned,usedSkill=false) {
   openModal('lose');
  } else {
   snapshot();
-  status(total ? `<b>${total} tiles collected</b>${rewardMessage(earned)?' · '+rewardMessage(earned):usedSkill?' · No move used':' · Flips like a pro.'}` : '<b>No match.</b> Tiles returned · 1 move used');
+  const recap=total ? `<b>${total} tiles collected</b>${rewardMessage(earned)?' · '+rewardMessage(earned):usedSkill?' · No move used':' · Flips like a pro.'}` : '<b>No match.</b> Tiles returned · 1 move used';
+  status(recap+(challengeNotice?`<strong class="challenge-notice">${challengeNotice}</strong>`:''));
  }
 }
 async function useSkill(kind,index) {
@@ -375,18 +508,18 @@ async function useSkill(kind,index) {
  sfx('blast');
  if (!await wait(420,token)) return;
  $('blastEffect').className='blast-effect';
- let total=game.clearSkill().length;
- renderBoard(game.refill());renderHUD();
- if (!await wait(280,token)) return;
- const cascades=await resolveMatches(token,earned,true);
- if (cascades===null) return;
- total+=cascades;
- finishTurn(total,earned,true);
+ const blasted=game.clearSkill().length;
+ if (!await refillBoard(token)) return;
+ const cascade=await resolveMatches(token,earned,true);
+ if (cascade===null) return;
+ finishTurn(blasted+cascade.total,earned,{usedSkill:true});
 }
 function start(level,resume=false) {
+ if (!Number.isInteger(level)||level<0||level>levelAccess()) {openModal('levels');return;}
  epoch++;stopAdTimer();if(wallet.pending)wallet.cancel(wallet.pending.id);
- disarmSkill();$('blastEffect').className='blast-effect';cancel();clearHints();
- game=new Engine.Game(level);gameStarted=true;winRating=null;
+ disarmSkill();$('blastEffect').className='blast-effect';$('matchEffects').innerHTML='';cancel();clearHints();
+ game=new Engine.Game(level);gameStarted=true;winRating=null;challengeNotice='';
+ debugRun=level>save.unlocked;
  const s=save.current;
  if(resume&&s&&s.level===level&&s.board?.length===49&&s.board.every(t=>Number.isInteger(t)&&t>=0&&t<4)&&Number.isInteger(s.moves)&&s.moves>=0&&s.moves<=99999&&Array.isArray(s.collected)&&s.collected.length===4&&s.collected.every(n=>Number.isInteger(n)&&n>=0)&&!Engine.groups(s.board,7).length) {
   game.board=s.board.slice();game.moves=s.moves;game.collected=s.collected.slice();game.score=Number(s.score)||0;
@@ -403,6 +536,16 @@ function resumeGame() {
  paused=false;$('overlay').hidden=true;modalKind='';syncMusic();renderSkills();lastFocus?.focus();
 }
 function closeModal() {
+ if (modalKind==='tutorial') {leaveTutorial();return;}
+ if (modalKind==='reset') {openModal('settings');$('resetProfile').focus();return;}
+ if (modalKind==='story') {
+  if (storyReturn==='game') resumeGame();
+  else {
+   openModal(storyReturn);
+   $('story').focus();
+  }
+  return;
+ }
  if (modalKind==='arcade') {
   if (arcadeReturn==='game') resumeGame();
   else openModal(arcadeReturn);
@@ -425,15 +568,139 @@ function continueChoices() {
  return `<div class="continue-options"><button class="primary" id="watchContinue" ${!canWatchMoveAd()?'disabled':''}>${game.moveAdUsed?'Ad continue used':'▶ Watch demo ad · +5 moves'}</button><button class="secondary" id="buyContinue" ${wallet.coins<75?'disabled':''}>+5 moves · 75 demo coins</button><button class="text-btn" id="shop">Shop & rewards</button></div>`;
 }
 const btn=(label,id,primary=false)=>`<button class="${primary?'primary':'secondary'}" id="${id}">${label}</button>`;
+function levelAccess() {
+ return debugLevels?Engine.levels.length-1:save.unlocked;
+}
+function playSavedLevel() {
+ const level=save.current?.level;
+ if (Number.isInteger(level)&&level>=0&&level<=save.unlocked) start(level,true);
+ else start(save.unlocked);
+}
+function showTutorial(origin,level=null) {
+ tutorial={origin,level,step:0,selected:null,match:[],flipped:null};
+ openModal('tutorial');
+}
+function leaveTutorial(finish=false) {
+ const {origin,level}=tutorial;
+ tutorial=null;
+ if (finish) {save.tutorialSeen=true;persist();}
+ if (finish&&origin!=='settings') {
+  if (level===null) playSavedLevel();
+  else start(level);
+  return;
+ }
+ openModal(origin);
+ if (origin==='settings') {
+  $('debugOptions').open=true;
+  $('replayTutorial').focus();
+ }
+}
+function tutorialMarkup() {
+ const {title,text,board,targets}=tutorialSteps[tutorial.step];
+ const solved=tutorial.match.length>0;
+ const tiles=board?(tutorial.flipped||board).map((type,index)=>{
+  const active=targets.includes(index)&&!solved;
+  const matched=tutorial.match.includes(index);
+  return `<button type="button" data-practice="${index}" class="tile${active?' tutorial-target':''}${matched?' tutorial-matched':''}" aria-label="${Engine.names[type]}, row ${Math.floor(index/3)+1}, column ${index%3+1}" aria-pressed="false" ${active?'':'disabled'}>${icons[type]}</button>`;
+ }).join(''):'';
+ const practice=board?`<div class="tutorial-board board" id="practiceBoard" role="group" aria-label="Practice tiles">${tiles}</div>`:'';
+ const advance=board?(solved?btn('Next','tutorialNext',true):''):btn(tutorial.origin==='settings'?'Back to Settings':'Start playing','tutorialFinish',true);
+ return `<button type="button" class="close" id="close" aria-label="Close tutorial">×</button>
+  <div class="eyebrow">Tutorial · ${tutorial.step+1} of ${tutorialSteps.length}</div><h2>${title}</h2><p>${text}</p>
+  ${practice}${solved?'<p class="tutorial-success" role="status">Three tiles matched.</p>':''}${advance}
+  ${board&&tutorial.origin!=='settings'?'<button type="button" class="text-btn" id="tutorialSkip">Skip tutorial</button>':''}`;
+}
+function practiceFlip(path) {
+ const step=tutorialSteps[tutorial.step];
+ if (tutorial.match.length||path.length!==step.targets.length||!path.every(index=>step.targets.includes(index))) return;
+ const board=step.board.slice();
+ if (!Engine.transform(board,path,3)) return;
+ const match=Engine.groups(board,3).flat();
+ if (!match.length) return;
+ tutorial.flipped=board;
+ tutorial.match=match;
+ openModal('tutorial');
+}
+function wireTutorial(grid) {
+ if (!grid) return;
+ let drag=null,ignorePointerClick=false;
+ const buttons=grid.querySelectorAll('[data-practice]:not(:disabled)');
+ buttons.forEach(button=>button.onclick=event=>{
+  if (!tutorial||(ignorePointerClick&&event.detail)) return;
+  const index=Number(button.dataset.practice);
+  if (tutorial.step===0) {practiceFlip([index]);return;}
+  if (tutorial.selected!==null&&tutorial.selected!==index) {practiceFlip([tutorial.selected,index]);return;}
+  tutorial.selected=tutorial.selected===index?null:index;
+  button.classList.toggle('selected',tutorial.selected!==null);
+  button.setAttribute('aria-pressed',String(tutorial.selected!==null));
+ });
+ grid.onpointerdown=event=>{
+  ignorePointerClick=false;
+  const tile=event.target.closest('[data-practice]');
+  if (tutorial.step!==1||event.button!==0||!tile||tile.disabled) return;
+  drag={pointer:event.pointerId,index:Number(tile.dataset.practice)};
+  tile.setPointerCapture(event.pointerId);
+ };
+ grid.onpointerup=event=>{
+  if (drag?.pointer!==event.pointerId) return;
+  const start=drag.index;
+  drag=null;
+  const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-practice]');
+  const end=target&&grid.contains(target)?Number(target.dataset.practice):null;
+  ignorePointerClick=end!==start;
+  if (end!==null&&end!==start) practiceFlip([start,end]);
+ };
+ grid.onpointercancel=()=>{drag=null;ignorePointerClick=true;};
+}
+function settingsMarkup() {
+ return `<button class="close" id="close" aria-label="Close settings">×</button><h2>Settings</h2>
+  <div class="setting">Sound effects<button class="switch" id="sound" aria-pressed="${save.sound}">${save.sound?'On':'Off'}</button></div>
+  <div class="setting">Background music<button class="switch" id="music" aria-pressed="${save.music}">${save.music?'On':'Off'}</button></div>
+  <details class="debug-options" id="debugOptions"><summary>Debug settings</summary>
+   <div class="debug-actions">
+    <button type="button" id="replayTutorial">Replay tutorial</button>
+    <button type="button" id="debugUnlock" aria-pressed="${debugLevels}">Practice any level</button>
+    <button type="button" id="debugCoins">Add 250 demo coins</button>
+    <button type="button" id="debugMoves" ${canAddLevelMoves()?'':'disabled'}>Add 5 moves</button>
+    <button type="button" id="debugBombs" ${canAddBombs()?'':'disabled'}>Add bomb duo</button>
+   </div>
+   <p>Practice access lasts until reload. Moves and bombs apply to the active puzzle.</p>
+   <p class="debug-notice" id="debugNotice" role="status"></p>
+  </details>
+  <button type="button" class="reset-link" id="resetProfile">Reset progression</button>${btn('Done','done',true)}`;
+}
+function resetProgression() {
+ const emptyGame=new Engine.Game();
+ const emptyWallet=new Economy.Wallet();
+ const profile={...freshProfile(),sound:save.sound,music:save.music,economy:emptyWallet.snapshot()};
+ if (!writeProfile(profile)) {
+  $('resetNotice').textContent='The browser could not save the reset. Your progress is still here.';
+  return;
+ }
+ epoch++;
+ stopAdTimer();
+ if (wallet.pending) wallet.cancel(wallet.pending.id);
+ save=profile;wallet=emptyWallet;game=emptyGame;
+ gameStarted=false;debugLevels=false;debugRun=false;tutorial=null;
+ winRating=null;challengeNotice='';settingsReturn='menu';lastFocus=null;
+ $('blastEffect').className='blast-effect';$('matchEffects').innerHTML='';
+ renderBoard();renderHUD();renderProfile();
+ status('Tap to flip. <b>Line up 3+ to make it happen.</b>');
+ openModal('menu');
+}
 function resultGoals() {
  return `<div class="result-goals">${Object.entries(game.config.goals).map(([type,target])=>`<span>${icons[type]}${Math.min(target,game.collected[type])}/${target}</span>`).join('')}</div>`;
 }
+function challengeResult() {
+ return challengeNotice?`<p class="challenge-notice">${challengeNotice}</p>`:'';
+}
 function winMarkup() {
  const finalLevel=game.level===Engine.levels.length-1;
+ const hasNext=!finalLevel&&game.level<levelAccess();
  const {rating,gained,unlocked}=winRating;
  const progress=arcadeProgress();
  const arcadeReady=progress.next?.affordable;
- const starMessage=gained
+ const starMessage=debugRun?'Practice complete.':gained
   ? `+${gained} ${gained===1?'arcade star':'arcade stars'} earned`
   : 'Best rating kept. Beat it to earn more arcade stars.';
  const arcadeLabel=arcadeReady?'Restore the next upgrade':'Open the arcade';
@@ -441,30 +708,114 @@ function winMarkup() {
   <h2>${finalLevel?'You made it happen!':'Flip, yeah!'}</h2>
   <p>${unlocked?'Next level unlocked.':'Level complete.'}</p>
   <div class="star-reward" aria-label="${rating} out of 3 stars">${'★'.repeat(rating)}<span style="opacity:.15">${'★'.repeat(3-rating)}</span></div>
-  <p>${game.score} points · ${game.moves} moves to spare</p><p class="arcade-win-note">${starMessage}</p>${resultGoals()}
-  ${btn(finalLevel?'Level select':'Next level','next',true)}${btn(arcadeLabel,'arcade')}${btn('Play again','retry')}${btn('Choose a level','choose')}${btn('Main menu','menu')}`;
+  <p>${game.score} points · ${game.moves} moves to spare</p><p class="arcade-win-note">${starMessage}</p>${challengeResult()}${resultGoals()}
+  ${btn(hasNext?'Next level':'Level select','next',true)}${btn(arcadeLabel,'arcade')}${btn('Play again','retry')}${btn('Choose a level','choose')}${btn('Main menu','menu')}`;
 }
-function openModal(kind){if(kind!=='ad')stopAdTimer();if(!['ad','purchase'].includes(kind)&&wallet.pending)wallet.cancel(wallet.pending.id);disarmSkill();cancel();clearHints();if(['settings','help'].includes(kind)&&kind!==modalKind)settingsReturn=modalKind||'game';if($('overlay').hidden)lastFocus=document.activeElement;const changed=modalKind!==kind;paused=true;modalKind=kind;syncMusic();const m=$('modal');m.classList.toggle('shop-modal',kind==='shop');m.classList.toggle('arcade-modal',kind==='arcade');m.setAttribute('aria-label',({arcade:'Arcade restoration',shop:'Demo shop',purchase:'Simulated purchase',ad:'Simulated rewarded ad',receipt:'Demo reward'})[kind]||'Game menu');let html='';const close='<button class="close" id="close" aria-label="Close">×</button>';
-if(kind==='menu'){html='<span class="crest">↻</span><div class="eyebrow" style="margin-top:20px">Flip. Match. Repeat.</div><h2>Flip<br><i>Happens.</i></h2><p>A little strategy. A little chaos.<br>One flip can change everything.</p>'+btn(save.current?'Continue playing':'Start flipping','play',true)+btn('Choose a level','choose')+btn('Restore the arcade','arcade')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="help">How to play</button><button id="settings">Settings</button></div>';}
-if(kind==='levels'){html='<div class="eyebrow">Level select</div><h2>Pick your next flip.</h2><p>Replay levels to improve your best rating and earn arcade stars.</p><div class="level-grid">'+Engine.levels.map((l,i)=>`<button class="level-button ${i===save.unlocked?'current':''}" data-level="${i}" ${i>save.unlocked?'disabled':''} aria-label="Level ${i+1}, ${l.name}${i>save.unlocked?', locked':save.stars[i]?', '+save.stars[i]+' out of 3 stars':''}">${i>save.unlocked?'▣':i+1}<small>${save.stars[i]?'★'.repeat(save.stars[i]):i>save.unlocked?'Locked':'Play'}</small></button>`).join('')+'</div>'+btn('Restore the arcade','arcade')+btn('Main menu','menu');}
+function levelsMarkup() {
+ const levels=Engine.levels.map((level,index)=>{
+  const locked=index>levelAccess();
+  const stars=save.stars[index]||0;
+  const label=locked?'Locked':index>save.unlocked?'Practice':stars?`${stars} out of 3 stars`:'Play';
+  return `<button class="level-button ${index===save.unlocked?'current':''}" data-level="${index}" ${locked?'disabled':''} aria-label="Level ${index+1}, ${level.name}, ${label}">${locked?'▣':index+1}<small>${stars?'★'.repeat(stars):label}</small></button>`;
+ }).join('');
+ return `<div class="eyebrow">Level select</div><h2>Pick your next flip.</h2><p>Replay levels to improve your best rating and earn arcade stars.</p><div class="level-grid">${levels}</div>${btn('Restore the arcade','arcade')}${btn('Main menu','menu')}`;
+}
+function openModal(kind) {
+ if (kind!=='ad') stopAdTimer();
+ if (!['ad','purchase'].includes(kind)&&wallet.pending) wallet.cancel(wallet.pending.id);
+ disarmSkill();cancel();clearHints();
+ const previous=modalKind;
+ const changed=previous!==kind;
+ if (changed&&['settings','help'].includes(kind)&&!['reset','tutorial'].includes(previous)) settingsReturn=previous||'game';
+ if ($('overlay').hidden) lastFocus=document.activeElement;
+ paused=true;modalKind=kind;syncMusic();
+ const m=$('modal');
+ m.classList.toggle('shop-modal',kind==='shop');
+ m.classList.toggle('arcade-modal',kind==='arcade');
+ m.classList.toggle('story-modal',kind==='story');
+ m.classList.toggle('tutorial-modal',kind==='tutorial');
+ const names={arcade:'Arcade restoration',story:'Player Two story',shop:'Demo shop',purchase:'Simulated purchase',ad:'Simulated rewarded ad',receipt:'Demo reward',tutorial:'Guided tutorial',settings:'Settings',reset:'Reset progression'};
+ m.setAttribute('aria-label',names[kind]||'Game menu');
+ let html='';
+ const close='<button class="close" id="close" aria-label="Close">×</button>';
+if(kind==='menu'){
+ const iconSource=$('brandIcon').getAttribute('src');
+ html=`<img class="game-menu-icon" src="${iconSource}" width="88" height="88" alt=""><div class="eyebrow" style="margin-top:20px">Flip. Match. Repeat.</div><h2>Flip<br><i>Happens.</i></h2><p>Flip tiles to bring a shuttered neighborhood arcade back to life.</p>`+btn(!save.tutorialSeen?'Start tutorial':save.current?'Continue playing':'Start flipping','play',true)+btn('Choose a level','choose')+btn('Restore the arcade','arcade')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="story">Read story</button><button id="help">How to play</button><button id="settings">Settings</button></div>';
+}
+if(kind==='levels') html=levelsMarkup();
 if(kind==='pause'){html='<span class="crest">II</span><div class="eyebrow" style="margin-top:20px">Time out</div><h2>Hold that flip.</h2><p>Your next big move can wait.</p>'+btn('Back to the game','resume',true)+btn('Restart level','retry')+btn('Choose a level','choose')+btn('Restore the arcade','arcade')+btn('Shop & rewards','shop')+'<div class="menu-bottom"><button id="settings">Settings</button><button id="menu">Main menu</button></div>';}
-if(kind==='settings'){html=close+'<div class="eyebrow">Your setup</div><h2>Play it your way.</h2><p>Set the sound. Find your flow.</p><div class="setting">Sound effects<button class="switch" id="sound" aria-pressed="'+save.sound+'">'+(save.sound?'On':'Off')+'</button></div><div class="setting">Background music<button class="switch" id="music" aria-pressed="'+save.music+'">'+(save.music?'On':'Off')+'</button></div><p style="margin-top:20px;font-size:12px">Your levels and settings are saved on this browser.</p>'+btn('Done','done',true);}
+if(kind==='settings') html=settingsMarkup();
+if(kind==='tutorial') html=tutorialMarkup();
+if(kind==='reset') html=close+`<h2>Start over?</h2><p>Reset your saved levels, stars, arcade upgrades, challenge badge and demo coins on this browser. You’ll start at level 1 with the tutorial available.</p><p class="debug-notice" id="resetNotice" role="status"></p>${btn('Cancel','cancelReset',true)}<button type="button" class="secondary reset-link" id="confirmReset">Reset progression</button>`;
 if(kind==='help'){html=close+'<div class="eyebrow">How to play</div><h2>Learn the flip side.</h2><p>Tap one tile, or drag through identical tiles touching up, down, left or right. Release to transform the selection for <b>one move</b>.</p><div class="pairs" style="justify-content:center">'+icons[0]+'↔'+icons[1]+' &nbsp; '+icons[2]+'↔'+icons[3]+'</div><p>Straight rows or columns of <b>3 or more</b> identical tiles clear automatically. Bent clusters alone do not count. Overlapping valid lines clear together. If no match forms, the flipped tiles return to their original types; the flip still uses one move. Falling tiles can create free cascades. Match a straight line of 4 to earn a Vertical bomb. Match 5 or more, or crossing valid lines, to earn a Pulse bomb. Select an earned skill, then tap a tile: Vertical clears its column; Pulse clears a 3 by 3 area. Skills cost no moves. Cascades can earn more skills. Complete every collection goal before your moves run out.</p><p>Spend stars from your best level ratings to restore arcade rooms. Finished rooms earn demo coins and unlock new board frames.</p><p style="font-size:12px">Release outside the board to cancel. Keyboard: arrows to navigate, Space to select a path, Enter to transform, Escape to cancel.</p>'+btn('Got it','done',true);}
 if(kind==='arcade') html=arcadeMarkup();
+if(kind==='story') html=storyMarkup();
 if(kind==='win') html=winMarkup();
 if(kind==='lose') {
- html=`<span class="crest">↻</span><div class="eyebrow">Level ${game.level+1} · ${game.config.name}</div><h2>Flips happen.</h2><p>Out of moves. Try a new angle and give it another flip.</p>${resultGoals()}`+continueChoices()+btn('Try again','retry')+btn('Choose a level','choose')+btn('Main menu','menu');
+ html=`<span class="crest">↻</span><div class="eyebrow">Level ${game.level+1} · ${game.config.name}</div><h2>Flips happen.</h2><p>Out of moves. Try a new angle and give it another flip.</p>${challengeResult()}${resultGoals()}`+continueChoices()+btn('Try again','retry')+btn('Choose a level','choose')+btn('Main menu','menu');
 }
 const commerce=commerceMarkup(kind);if(commerce!==null)html=commerce;
-$('overlay').hidden=false;m.innerHTML=html;if(changed)$('overlay').scrollTop=0;const on=(id,fn)=>m.querySelector('#'+id)?.addEventListener('click',fn);on('play',()=>{const s=save.current;start(s&&s.level<=save.unlocked?s.level:save.unlocked,!!s);});on('choose',()=>openModal('levels'));on('menu',()=>openModal('menu'));on('shop',showShop);on('arcade',showArcade);on('arcadeBack',closeModal);on('arcadeLevels',()=>openModal('levels'));on('settings',()=>openModal('settings'));on('help',()=>openModal('help'));on('retry',()=>start(game.level));on('resume',closeModal);on('close',closeModal);on('done',closeModal);on('next',()=>game.level===Engine.levels.length-1?openModal('levels'):start(game.level+1));on('sound',()=>{save.sound=!save.sound;persist();openModal('settings');sfx('select');});on('music',()=>{save.music=!save.music;initAudio();persist();openModal('settings');});m.querySelectorAll('[data-level]').forEach(b=>b.addEventListener('click',()=>start(Number(b.dataset.level))));wireCommerce(kind);
+$('overlay').hidden=false;
+m.innerHTML=html;
+if (changed) $('overlay').scrollTop=0;
+const on=(id,fn)=>m.querySelector('#'+id)?.addEventListener('click',fn);
+on('play',()=>save.tutorialSeen?playSavedLevel():showTutorial('menu'));
+on('choose',()=>openModal('levels'));on('menu',()=>openModal('menu'));on('shop',showShop);on('arcade',showArcade);
+on('arcadeBack',closeModal);on('arcadeLevels',()=>openModal('levels'));on('settings',()=>openModal('settings'));on('help',()=>openModal('help'));
+on('retry',()=>start(game.level));on('resume',closeModal);on('close',closeModal);on('done',closeModal);
+on('next',()=>game.level<levelAccess()?start(game.level+1):openModal('levels'));
+on('sound',()=>{save.sound=!save.sound;persist();openModal('settings');sfx('select');});
+on('music',()=>{save.music=!save.music;initAudio();persist();openModal('settings');});
+m.querySelectorAll('[data-level]').forEach(button=>button.addEventListener('click',()=>{
+ const level=Number(button.dataset.level);
+ if (save.tutorialSeen) start(level);
+ else showTutorial('levels',level);
+}));
+wireCommerce(kind);
 m.querySelector('[data-restore]')?.addEventListener('click',event=>restoreArcade(Number(event.currentTarget.dataset.restore)));
 for(const button of m.querySelectorAll('[data-arcade-frame]'))button.onclick=()=>selectArcadeFrame(button.dataset.arcadeFrame);
-const focus=m.querySelector('.primary:not(:disabled)')||m.querySelector('button:not(:disabled)');
+on('story',showStory);on('storyBack',closeModal);
+on('replayTutorial',()=>showTutorial('settings'));
+on('tutorialNext',()=>{
+ tutorial.step++;
+ tutorial.selected=null;tutorial.match=[];tutorial.flipped=null;
+ $('overlay').scrollTop=0;
+ openModal('tutorial');
+});
+on('tutorialFinish',()=>leaveTutorial(true));on('tutorialSkip',()=>leaveTutorial(true));
+if (kind==='tutorial') wireTutorial($('practiceBoard'));
+on('resetProfile',()=>openModal('reset'));on('cancelReset',closeModal);on('confirmReset',resetProgression);
+on('debugUnlock',event=>{
+ debugLevels=!debugLevels;
+ event.currentTarget.setAttribute('aria-pressed',String(debugLevels));
+ $('debugNotice').textContent=debugLevels?'All levels are available for practice.':'Level select uses your campaign progress.';
+});
+on('debugCoins',()=>{
+ const credited=wallet.credit(250);
+ if (credited) persist();
+ $('debugNotice').textContent=credited?'Added 250 demo coins.':'Could not add demo coins.';
+});
+on('debugMoves',()=>{
+ const granted=grantLevelMoves(5);
+ $('debugBombs').disabled=!canAddBombs();
+ $('debugNotice').textContent=granted?'Added 5 moves.':'Start a puzzle to add moves.';
+});
+on('debugBombs',()=>{
+ const granted=grantBombDuo();
+ $('debugBombs').disabled=!canAddBombs();
+ $('debugNotice').textContent=granted?'Added one Vertical and one Pulse bomb.':'Start a puzzle to add bombs.';
+});
+const focus=m.querySelector('#storyTitle')||m.querySelector('.primary:not(:disabled)')||m.querySelector('[data-practice]:not(:disabled)')||m.querySelector('button:not(:disabled)');
 focus?.focus({preventScroll:true});
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(armedSkill){disarmSkill();status('Skill cancelled - No charge used');return;}if(!$('overlay').hidden)closeModal();else if(pointer===null)openModal('pause');}if(e.key==='Tab'&&!$('overlay').hidden){const els=[...$('modal').querySelectorAll('button:not(:disabled)')],first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(armedSkill){disarmSkill();status('Skill cancelled - No charge used');return;}if(!$('overlay').hidden)closeModal();else if(pointer===null)openModal('pause');}if(e.key==='Tab'&&!$('overlay').hidden){const els=[...$('modal').querySelectorAll('button:not(:disabled),summary')],first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 $('shopTop').onclick=showShop;
 $('arcadeTop').onclick=showArcade;
+$('playStory').onclick=showStory;
+$('helpTop').onclick=()=>openModal('help');
+$('matchEffects').addEventListener('animationend',event=>{
+ if (event.animationName==='scoreRise') event.target.remove();
+});
 $('pause').onclick=()=>openModal('pause');$('settingsTop').onclick=()=>openModal('settings');$('brand').onclick=()=>openModal('menu');$('levelsTop').onclick=()=>openModal('levels');$('restart').onclick=()=>{if(!paused&&game.state==='ready')openModal('pause');};$('hint').onclick=()=>{if(paused||game.state!=='ready')return;disarmSkill();clearHints();const path=Engine.hint(game.board,game.config.width);if(path){path.forEach(i=>$('board').children[i].classList.add('hint'));status('<b>Try flipping the glowing tile'+(path.length>1?'s':'')+'.</b> · Hints use no moves');hintTimer=setTimeout(clearHints,4000);}else status('Flip a tile to bring its paired type closer.');};
 $('cancelSkill').onclick=()=>{disarmSkill();status('Skill cancelled - No charge used');};
 $('board').addEventListener('pointerleave',clearSkillPreview);

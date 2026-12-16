@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101b27">
   <title>Flip Happens · Flip. Match. Repeat.</title>
+  <link rel="icon" type="image/png" sizes="128x128" href="WebGame/assets/flip-happens-icon-128.png">
   <link rel="stylesheet" href="WebGame/src/styles.css">
   <script defer src="WebGame/src/engine.js"></script>
   <script defer src="WebGame/src/economy.js"></script>
@@ -12,70 +13,53 @@
   <script defer src="WebGame/src/app.js"></script>
 </head>
 <body>
-  <header>
+  <header class="game-toolbar">
     <button class="brand" id="brand" aria-label="Flip Happens main menu">
-      <span class="mark">↻</span>
-      <span><b>Flip Happens</b><small>FLIP. MATCH. REPEAT.</small></span>
+      <img class="mark" id="brandIcon" src="WebGame/assets/flip-happens-icon-128.png" width="34" height="34" alt="">
+      <span class="brand-name"><b>Flip Happens</b></span>
     </button>
     <div class="header-actions">
-      <span class="subtle">One flip can change everything.</span>
-      <button class="text-btn" id="levelsTop">Level select</button>
+      <div class="score-display"><span>Score</span><strong id="score">0</strong></div>
       <button class="arcade-button" id="arcadeTop" aria-label="Arcade, 0 stars available">Arcade <span class="arcade-star-count" aria-hidden="true">★ <b id="arcadeStars">0</b></span></button>
       <button class="wallet-button" id="shopTop" aria-label="Shop and demo coins">Shop <span>✦ <b id="walletBalance">250</b></span></button>
       <button class="icon-btn" id="settingsTop" aria-label="Settings">⚙</button>
     </div>
   </header>
-  <main>
-    <div class="game-layout">
-      <aside class="left">
-        <div class="eyebrow">Small flips. Big moves.</div>
-        <h1>Flip it.<br>Make it<br><em>happen.</em></h1>
-        <p>Change the tiles.<br>Connect the dots.<br>Let the chain reactions roll.</p>
-        <div class="chapter-art" aria-hidden="true">
-          <div class="flip-card card-back">FLIP</div>
-          <div class="flip-card card-front">↻</div>
-          <span class="spark spark-one">✦</span><span class="spark spark-two">+</span>
-        </div>
-        <div class="journey">
-          <div class="eyebrow">Your next flip</div>
-          <p id="journeyText">Start a chain reaction</p>
-          <div class="route" id="route"></div>
-        </div>
-      </aside>
-      <section class="center" aria-label="Puzzle game">
-        <div class="board-top">
-          <div class="level-pill" id="levelLabel">LEVEL 01 · FIRST FLIP</div>
-          <div class="moves">
-            <strong id="moves">18</strong><span>moves<br>left</span>
-            <button id="pause" class="icon-btn" aria-label="Pause game">Ⅱ</button>
-          </div>
-        </div>
-        <div class="board-shell">
-          <div id="board" class="board" role="group" aria-label="7 by 7 tile board" aria-busy="false"></div>
-          <div id="blastEffect" class="blast-effect" aria-hidden="true"></div>
-        </div>
-        <div class="board-foot" id="status" aria-live="polite">Tap to flip. <b>Line up 3+ to make it happen.</b></div>
-        <div class="board-tools">
-          <button id="hint">✧ Show a move</button>
-          <button id="restart">↻ Restart level</button>
-        </div>
-      </section>
-      <aside class="right">
-        <div class="card" id="goals"></div>
-        <section class="skill-tray" aria-label="Earned skills">
-          <div class="skill-tray-heading"><span>Earned skills</span><button id="cancelSkill" hidden>Cancel target</button></div>
-          <div id="skillButtons" class="skill-buttons"></div>
-          <p>Match 4 in a line: Vertical bomb. Match 5+ or crossing lines: Pulse bomb.</p>
-        </section>
-        <div class="tip">
-          <h3>Here's the flip side</h3>
-          <p>Tap to flip. Drag through touching tiles of the <b>same type</b> to flip them together.</p>
-          <div class="pairs" id="pairs"></div>
-          <small>Line up 3 or more to collect.<br>Straight rows or columns only.<br>No match? Your tiles flip back.</small>
-        </div>
-      </aside>
+  <main class="game-console" aria-label="Puzzle game">
+    <section class="play-stage" aria-label="Arcade story and level">
+      <div id="playScene" class="play-scene"></div>
+      <div class="stage-caption">
+        <div class="level-pill" id="levelLabel">LEVEL 01 · FIRST FLIP</div>
+        <button class="play-story" id="playStory" type="button"><span>Player Two</span><strong id="playChapterTitle">The Keys</strong><b aria-hidden="true">›</b></button>
+      </div>
+      <div class="tiles-remaining"><span>Tiles to go</span><strong id="tilesRemaining">30</strong></div>
+    </section>
+    <div class="control-strip">
+      <div class="level-targets" id="goals" role="group" aria-label="Level targets"></div>
+      <div class="moves"><span>Moves</span><strong id="moves">18</strong></div>
+      <button id="pause" class="icon-btn" aria-label="Pause game">Ⅱ</button>
     </div>
-    <footer class="page-foot">FLIP SMART. MATCH BIG. MAKE IT HAPPEN.</footer>
+    <section class="skill-tray" aria-label="Earned skills">
+      <div id="skillButtons" class="skill-buttons"></div>
+      <button id="cancelSkill" class="text-btn" hidden>Cancel target</button>
+    </section>
+    <div class="board-shell">
+      <div id="board" class="board" role="group" aria-label="7 by 7 tile board" aria-busy="false"></div>
+      <div id="blastEffect" class="blast-effect" aria-hidden="true"></div>
+      <div id="matchEffects" class="match-effects" aria-hidden="true"></div>
+    </div>
+    <div class="board-foot" id="status" aria-live="polite">Tap to flip. <b>Line up 3+ to make it happen.</b></div>
+    <div class="board-tools">
+      <button id="hint">Show a move</button>
+      <button id="levelsTop">Level select</button>
+      <button id="helpTop">How to play</button>
+      <button id="restart">Restart</button>
+    </div>
+    <section id="flipChallenge" class="flip-challenge" aria-labelledby="flipChallengesTitle">
+      <div class="flip-challenge-heading"><h2 id="flipChallengesTitle">Flip Challenges</h2><span id="flipChallengeReward"></span></div>
+      <h3>Color Pair Cascade</h3>
+      <p>Match blue and pink squares or green and amber circles in the chain from one flip. Trigger at least one follow-up match.</p>
+    </section>
   </main>
   <div id="overlay" class="overlay" hidden>
     <section id="modal" class="modal" role="dialog" aria-modal="true" aria-label="Game menu"></section>

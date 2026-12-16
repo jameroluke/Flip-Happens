@@ -96,7 +96,7 @@ test('5,000 seeded random boards agree with independent straight-window referenc
   }
 });
 
-test('5,000 gravity cases preserve survivors, dimensions and valid tile types', () => {
+test('5,000 gravity cases preserve survivors and report each tile’s drop in rows', () => {
   const random = seeded(0x47524156);
   for (let trial = 0; trial < 5000; trial++) {
     const width = 1 + Math.floor(random() * 9);
@@ -104,7 +104,8 @@ test('5,000 gravity cases preserve survivors, dimensions and valid tile types', 
     const board = Array.from({ length: width * height },
       () => random() < 0.4 ? null : Math.floor(random() * 4));
     const original = board.slice();
-    const changed = Engine.gravity(board, width, height, random);
+    const fallDistances = [];
+    const changed = Engine.gravity(board, width, height, random, fallDistances);
 
     assert.equal(board.length, width * height, `Gravity dimensions ${trial}`);
     assert(board.every(type => Number.isInteger(type) && type >= 0 && type < 4),
@@ -112,13 +113,24 @@ test('5,000 gravity cases preserve survivors, dimensions and valid tile types', 
     for (let column = 0; column < width; column++) {
       const survivors = [];
       const result = [];
+      const expectedDistances = [];
+      let holesBelow = 0;
       for (let row = height - 1; row >= 0; row--) {
         const index = row * width + column;
-        if (original[index] !== null) survivors.push(original[index]);
+        if (original[index] === null) {
+          holesBelow++;
+        } else {
+          survivors.push(original[index]);
+          expectedDistances.push(holesBelow);
+        }
         result.push(board[index]);
       }
       assert.deepEqual(result.slice(0, survivors.length), survivors,
         `Survivor order changed in case ${trial}, column ${column}`);
+      expectedDistances.push(...Array(holesBelow).fill(holesBelow));
+      const actualDistances = result.map((_, index) => fallDistances[(height - 1 - index) * width + column]);
+      assert.deepEqual(actualDistances, expectedDistances,
+        `Drop distances differ in case ${trial}, column ${column}`);
     }
     assert.deepEqual(changed,
       board.map((type, index) => type !== original[index] ? index : -1)

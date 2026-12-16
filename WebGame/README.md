@@ -16,7 +16,7 @@ MVP brief; it can coexist with future Unity assets in the repository.
 - `src/progression.js`: arcade rooms, upgrade costs, available stars and room rewards.
 - `src/app.js`: pointer/keyboard input, menus, animation timing, sound, music and
   browser-local saves.
-- `tests/core.cjs`: 15 scenario checks on the exact engine included in the build.
+- `tests/core.cjs`: 20 scenario checks on the exact engine included in the build.
 - `tests/audit.cjs`: independent matching and gravity checks across 10,512 cases.
 - `tests/rules.cjs`: explicit acceptance checks for the six match-detection rules,
   including overlapping crosses, touching groups and diagonal separation.
@@ -130,6 +130,28 @@ restored rooms, the equipped frame, wallet, unfinished board and sound settings
 save in the browser. A save from the older prototype can migrate to
 `flip-happens-v1` on the same hosted address. Different addresses and offline
 files have separate browser saves.
+
+## Tutorial and debug settings
+
+The first play opens a short guided tutorial. Practice tapping one tile and
+dragging across a pair. You can skip to the puzzle at any time.
+
+Open **Settings → Debug settings** to replay the tutorial, enable practice
+access to every level for the current tab, add demo coins, or add moves and
+bombs to an active puzzle. Levels opened early through debug play in practice
+mode. **Settings → Reset progression** asks for confirmation before starting a
+fresh profile with the tutorial available again.
+
+## Flip Challenges and story
+
+The **Color Pair Cascade** challenge appears below the board. Match both colors
+of either shape during one flip's chain, including at least one follow-up wave.
+The first qualifying flip awards 75 demo coins, and the completion badge is
+saved. Only chains started by a flip qualify.
+
+Open **Read story** from the main menu or Arcade to see *Player Two*. Each
+restored room unlocks a new chapter. Opening a chapter animates its illustrated
+scene. The scenes display without animation when reduced motion is enabled.
 
 ## Mock purchases and rewarded ads
 
